@@ -1,0 +1,554 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Trophy Manager by TMGHD272</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#666 transparent}
+body{margin:0;padding:14px;gap:10px;background:#1e1e1e;color:#fff;font:14px Inter,"Segoe UI",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
+.top{display:flex;gap:8px}#query{flex:1;min-width:0}#profile{min-width:180px}#sort{width:150px}
+button,select,input{font:inherit;background:#3b3b3b;color:#fff;border:1px solid #555;border-radius:4px;padding:6px 10px}input{background:#1e1e1e}
+button:hover{background:#4a4a4a}button:disabled{opacity:.4}button:focus,select:focus,input:focus{outline:2px solid #3b9ae1}
+main{flex:1;display:flex;gap:10px;min-height:0}#games{width:320px;flex:none;overflow:auto;background:#252526}#right{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
+#title{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700}#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#list{flex:1;overflow:auto;background:#252526;position:relative;z-index:0}.picks{position:sticky;top:0;z-index:1;background:#252526;border-bottom:1px solid #3b3b3b}
+.game,.row{display:flex;gap:8px;align-items:center;padding:8px 12px}.game{width:100%;text-align:left;background:none;border:0;border-radius:0}.game:hover{background:#333}.game.on{background:#0f548c}
+img,.ph{width:48px;height:48px;flex:none;object-fit:contain}.ph{background:#333;border-radius:4px}.game img,.game .ph{width:40px;height:40px}
+.grow{flex:1;min-width:0}.line{display:flex;align-items:center;gap:7px}.name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{border:1px solid #fff;border-radius:3px;padding:0 5px;font-size:10px;font-weight:700;background:#fff;color:#000}.tag.p4{background:#000;color:#fff}
+.count{font-size:12px;color:#9cdcfe}.small{font-size:11px;color:#888}.detail{font-size:12px;color:#aaa}.check{display:flex;align-items:center;gap:5px;font-size:13px}.note{font-size:12px;font-weight:400;color:#aaa}
+.side{text-align:right;flex:none}.when{display:flex;gap:10px}.when label:first-child{flex:1}.when select{display:block;margin:4px 0 10px}.picks{flex-wrap:wrap}#ask input{display:block;width:100%;box-sizing:border-box;margin:4px 0 10px}.side button{font-size:11px;padding:3px 9px;margin:3px 0 0 6px}.P{color:#7fd4ff}.G{color:#ffd24a}.S{color:#c0c0c0}.B{color:#cd7f32}
+#log{height:80px;flex:none;overflow:auto;border:1px solid #555;border-radius:4px;padding:6px 10px;font-size:12px;white-space:pre-wrap}
+#ask{position:fixed;inset:0;z-index:10;background:#000a;display:none;align-items:center;justify-content:center}#settings{position:fixed;inset:0;z-index:10;background:#000a;display:none;align-items:center;justify-content:center}#settings>div{background:#2b2b2b;border:1px solid #555;padding:20px;border-radius:8px;width:440px;max-width:92%}#settings label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:13px}#delay{width:90px}
+#ask>div{background:#2b2b2b;border:1px solid #555;padding:20px;border-radius:8px;max-width:440px}#ask p{margin-top:0}
+@media(max-width:700px){body{padding:8px}.top{flex-wrap:wrap}main{flex-direction:column}#games{width:auto;height:35%}}
+/* the console's browser is read from the couch */
+.tv body{font-size:18px}.tv .small,.tv .detail,.tv .count,.tv .note,.tv .check{font-size:15px}.tv #title{font-size:21px}.tv .tag{font-size:13px}
+.tv .side button{font-size:15px;padding:5px 12px}.tv input[type=checkbox]{width:20px;height:20px}.tv #games{width:390px}
+.tv img,.tv .ph{width:62px;height:62px}.tv .game img,.tv .game .ph{width:52px;height:52px}.tv #log{font-size:15px}
+.tv #ask>div,.tv #settings>div{max-width:560px}.tv #settings>div{width:560px}.tv #settings label{font-size:16px}
+#manager{display:none;position:fixed;inset:0;z-index:9;background:#000c;align-items:center;justify-content:center}
+#manager>div{background:#222;border-radius:8px;padding:14px;width:min(720px,94vw);max-height:86vh;display:flex;flex-direction:column;box-sizing:border-box}
+#managerList{overflow:auto}#managerBar{padding:10px 0;gap:8px;border-bottom:1px solid #444}#managerBar .sub{margin-right:auto;order:-1}#managerBar button:first-child{order:-2}.card{background:#2b2b2b;border-radius:8px;margin:10px 6px 0 0;padding:6px 0}.card>.head{padding:6px 12px}.card .row{padding:5px 12px}.card .row button{min-width:84px}.card input{margin:0}.del{color:#ff8a80}
+</style></head><body>
+<div class=top><button id=refresh>Refresh</button><button id=manage>Backup Library</button><button id=gear style="margin-left:auto">Settings</button></div>
+<div class=top><input id=query placeholder="Search games"><select id=profile></select><select id=sort><option>Name A-Z</option><option>Progress</option><option>Trophy count</option></select></div>
+<main><div id=games></div><div id=right><div id=title></div><div id=bar></div><input id=find placeholder="Search trophies"><div id=list></div></div></main><div id=log></div>
+<div id=ask><div><p id=askText></p><div id=dateForm hidden><label>Date (MM/DD/YYYY)<input id=dateIn></label><div class=when><label>Time (hh:mm:ss)<input id=timeIn></label><label>AM / PM<select id=ampm><option>AM</option><option>PM</option></select></label></div><label id=gapRow>Minutes between trophies<input id=gapIn type=number min=0 max=1440></label></div><button id=yes>Yes</button> <button id=no>No</button></div></div><input type=file id=file accept=.zip hidden>
+<div id=manager><div><div class=row><div class="grow name">Backup Library</div><button id=closeManager>Close</button></div><div class=row id=managerBar></div><div id=managerList></div></div></div>
+<div id=settings><div><p class=name>Settings</p>
+<label>PS5 Unlock All <select id=mode5><option value=slow>Slow (one at a time)</option><option value=fast>Fast (all at once)</option></select></label>
+<label>PS4 Unlock All <select id=mode4><option value=fast>Fast (all at once)</option><option value=slow>Slow (one at a time)</option></select></label>
+<label>Delay between trophies in Slow (seconds) <input id=delay type=number min=0.5 max=60 step=0.5></label>
+<p class=note>Fast on PS5 games can freeze the game or leave some trophies locked.</p>
+<label>Log window <input id=showLog type=checkbox></label>
+<button id=saveSet>Save</button> <button id=cancelSet>Cancel</button> <button id=stopPayload>Stop payload</button></div></div>
+<script>
+const $=id=>document.getElementById(id), enc=new TextEncoder(), dec=new TextDecoder();
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function log(t){$('log').textContent+=new Date().toLocaleTimeString('en-GB')+'  '+t+'\n';$('log').scrollTop=1e9}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function ask(text,dated){return new Promise(r=>{$('askText').textContent=text;$('dateForm').hidden=!dated;$('ask').style.display='flex';$('no').focus();
+  const done=v=>{$('ask').style.display='none';r(v)};$('yes').onclick=()=>done(true);$('no').onclick=()=>done(false)})}
+function post(url,body){return fetch(url,{method:'POST',headers:{'X-TM':'1'},body})}
+async function op(code,arg){const r=await post('/op?c='+code,arg||'');const data=new Uint8Array(await r.arrayBuffer());
+  const t=+r.headers.get('X-R');return{ok:t!==0&&t!==2,data,get text(){return dec.decode(data)}}}
+async function call(path,params,body){const r=await post(path+'?'+new URLSearchParams(params),body);if(!r.ok)throw Error(await r.text()||'Request failed');return r}
+
+let sets=[],users=[],names={},labels={},installed={},running=[],current=null,busy=false;
+const ids=s=>({n:s.npwr,u:s.uid,p:s.ps4?4:5});
+
+function parseList(d){const v=new DataView(d.buffer,d.byteOffset,d.byteLength);let o=2;const out=[];
+  const str=()=>{const n=d[o++];const s=dec.decode(d.subarray(o,o+n));o+=n;return s};
+  const blob=()=>{const n=v.getUint32(o,true);o+=4;const b=d.subarray(o,o+n);o+=n;return b};
+  if(d.length<2)return out;
+  for(let i=v.getUint16(0,true);i>0;i--){const s={npwr:str(),title:str(),uid:str(),user:str()};s.conf=blob();s.meta=blob();s.trp=blob();out.push(s)}
+  return out}
+
+function parsePs5(s){
+  s.name=s.npwr;s.trophies=[];
+  try{const conf=JSON.parse(dec.decode(s.conf)).trophies||[];const meta=s.meta.length?JSON.parse(dec.decode(s.meta)).metadata||{}:{};
+    s.name=(meta.titleMetadata||{}).name||s.npwr;
+    const info={},groups={};for(const t of meta.trophyMetadata||[])info[t.id]=t;for(const g of meta.groupMetadata||[])groups[g.id]=g.name;
+    s.trophies=conf.filter(t=>t.id).sort((a,b)=>a.id<b.id?-1:1).map(t=>({id:parseInt(t.id,10),name:(info[t.id]||{}).name||'Trophy '+t.id,
+      detail:(info[t.id]||{}).detail||'',grade:t.grade||'',hidden:!!t.hidden,group:groups[t.groupId]||t.groupId,known:false,unlocked:false}))
+  }catch(e){log(s.npwr+': definitions not read')}
+  const rows=trpRows(s.trp);if(!rows)return;
+  for(const t of s.trophies){const r=rows[t.id];if(r){t.known=true;t.unlocked=r.unlocked;t.when=r.unlocked?r.when:null}}}
+
+function trpRows(raw){
+  if(raw.length<0x200||dec.decode(raw.subarray(0,4))!=='T2PD')return;
+  const d=new Uint8Array(raw.length);d.set(raw.subarray(0,0x40));let n=0x40;
+  for(let o=0x40;o<raw.length;o+=0x420){const part=raw.subarray(o,Math.min(o+0x400,raw.length));d.set(part,n);n+=part.length}
+  const v=new DataView(d.buffer),rows={};
+  for(let o=0x40;o+0x60<=n;o+=16){if(v.getUint32(o)!==0x800||v.getUint32(o+4)!==0x50)continue;
+    const us=v.getUint32(o+0x20)*4294967296+v.getUint32(o+0x24);
+    rows[v.getUint32(o+0x10)]={unlocked:!!(v.getUint32(o+0x14)&1),when:us?new Date(us/1000-62135596800000):null}}
+  return rows}
+
+async function load(){
+  log('Loading trophies...');
+  const keep=current&&current.npwr+current.uid;
+  const [list,rec]=await Promise.all([op(80),call('/records',{}).then(r=>r.json())]);
+  if(!list.ok)log('PS5 list: '+list.text);
+  users=rec.users;installed={};labels={};for(const[n,[title,label]]of Object.entries(rec.installed)){installed[n]=title;labels[n]=label}
+  const out=(list.ok?parseList(list.data):[]);out.forEach(parsePs5);
+  names={};for(const s of out)if(s.uid)names[s.uid]=s.user;
+  for(const r of rec.rows){const ps4=r.key.startsWith('10:'),npwr=r.key.slice(r.key.indexOf(':')+1);
+    let s=ps4?null:out.find(x=>!x.ps4&&x.uid===r.u&&x.npwr===npwr);
+    if(!s){s={npwr,name:r.name,ps4,uid:r.u,user:names[r.u]||'',title:'',trophies:[]};out.push(s)}
+    s.total=r.total;s.earned=r.earned;s.tracker=r.earned;s.title=s.title||r.title;
+  }
+  const count={};for(const s of out)if(s.uid)count[s.uid]=(count[s.uid]||0)+1;
+  const main=Object.keys(count).sort((a,b)=>count[b]-count[a])[0]||users[0];
+  for(const s of out)if(!s.uid&&main){
+    let uid=main;for(const u of users){if((await backups({npwr:s.npwr,uid:u})).includes('original')){uid=u;break}}
+    s.uid=uid;s.user=names[uid]||'';s.noData=true;for(const t of s.trophies){t.known=true;t.unlocked=false}}
+  for(const s of out){const old=sets.find(x=>x.npwr===s.npwr&&x.uid===s.uid);if(!old)continue;s.icon=old.icon;s.trpDone=false;
+    for(const t of s.trophies){const o=old.trophies.find(x=>x.id===t.id);if(o)t.icon=o.icon}
+    if(s.ps4){s.trophies=old.trophies;s.files=old.files}}
+  sets=out.sort((a,b)=>a.name.localeCompare(b.name));
+  current=sets.find(s=>s.npwr+s.uid===keep)||sets[0]||null;
+  await updateRunning();drawProfiles();draw();
+  log(sets.filter(s=>!s.ps4).length+' PS5 and '+sets.filter(s=>s.ps4).length+' PS4 trophy lists');
+  gameIcons();   // needs the finished list
+  // trophy icons load in the background, so the buttons don't wait for them
+  if(current)details(current).catch(e=>log(e.message))}
+
+async function updateRunning(){const r=await op(36);
+  running=r.ok?[...r.text.matchAll(/title_id=([A-Z]{4}\d{5})/g)].map(m=>m[1]):[]}
+const who=s=>'#'+s.uid;
+const which=s=>'@'+(labels[s.npwr]||0)+','+(s.total||0)+who(s);
+let showHidden=false;try{showHidden=localStorage.getItem('showHidden')==='1'}catch(e){}
+// like on the console, a hidden trophy stays covered until it is unlocked
+const concealed=t=>t.hidden&&!showHidden&&!(t.known&&t.unlocked);
+const nameOf=t=>concealed(t)?'Hidden trophy':t.name;
+function hiddenSwitch(){const l=el('label','check'),c=el('input');c.type='checkbox';c.checked=showHidden;
+  c.onchange=()=>{showHidden=c.checked;try{localStorage.setItem('showHidden',showHidden?'1':'0')}catch(e){}draw()};
+  l.append(c,' Show hidden trophies');return l}
+const titleOf=s=>installed[s.npwr]||s.title;
+const isRunning=s=>running.some(t=>t===installed[s.npwr]||t===s.title);
+
+async function backups(s){const r=await call('/backups',{n:s.npwr,u:s.uid});return(await r.text()).split('\n').filter(Boolean)}
+
+function parseTrp(d){const v=new DataView(d.buffer),files={};if(d.length<0x80||v.getUint32(0)!==0xDCA24D00)return files;
+  const start=d[0x60]>=65&&d[0x60]<=90?0x60:0x40;
+  for(let i=0;i<v.getUint32(0x10)&&start+(i+1)*0x40<=d.length;i++){const e=start+i*0x40;
+    const name=dec.decode(d.subarray(e,e+32)).split('\0')[0].toUpperCase();
+    const pos=Number(v.getBigUint64(e+32)),len=Number(v.getBigUint64(e+40));
+    if(pos+len<=d.length)files[name]=d.subarray(pos,pos+len)}
+  return files}
+const url=b=>URL.createObjectURL(new Blob([b],{type:'image/png'}));
+
+function applyLive(s,text){
+  const rows=[];const all=s.total>0&&s.earned===s.total,none=s.earned===0;
+  for(const line of text.split('\n')){const p=line.split('|');if(p.length<8||p[0]!=='T')continue;
+    const refused=p[2]==='-1',us=+p[8]||0,old=s.trophies.find(t=>t.id===+p[1]);
+    rows.push({id:+p[1],name:p[6]||(old&&old.name)||'Hidden trophy',detail:p[7]||(old&&old.detail)||'',group:p[5]==='-1'?'':p[5],grade:['','P','G','S','B'][+p[3]]||'',hidden:p[4]!=='0'||!!(old&&old.hidden),
+      known:!refused||all||none,unlocked:refused?all:p[2]!=='0',live:true,when:p[2]==='1'&&us?new Date(us/1000-62135596800000):null,
+      icon:(s.trophies.find(t=>t.id===+p[1])||{}).icon})}
+  if(!rows.length)return false;
+  s.trophies=rows.sort((a,b)=>a.id-b.id);
+  if(rows.every(t=>t.known))s.earned=rows.filter(t=>t.unlocked).length;
+  return true}
+
+let ps4Queue=Promise.resolve();
+function oneAtATime(fn){const p=ps4Queue.then(fn);ps4Queue=p.catch(()=>{});return p}
+async function readPs4(s){
+  const key='ps4b_'+s.uid+'_'+s.npwr;let cached=null;try{cached=localStorage.getItem(key)}catch(e){}
+  if(!s.trophies.length&&cached)applyLive(s,cached);
+  let r=isRunning(s)?await op(82,'probe:ps4list'+which(s)):null;
+  if(!r||!r.ok||!r.text.startsWith('NPLIST\n'))r=await op(82,'probe:ps4sysread:'+s.npwr+who(s));
+  if(r.ok&&r.text.startsWith('NPLIST\n')&&applyLive(s,r.text)){log('Read '+s.trophies.length+' trophies from '+s.name);try{localStorage.setItem(key,r.text)}catch(e){}}
+  else{s.trpDone=false;log(s.name+' not read: '+r.text.slice(0,200))}}
+
+async function trp(s){if(!s.files){const r=await post('/trp?n='+s.npwr);s.files=r.ok?parseTrp(new Uint8Array(await r.arrayBuffer())):{}}
+  if(!s.icon&&s.files['ICON0.PNG'])show(s,url(s.files['ICON0.PNG']))}
+let filling=false;
+async function gameIcons(){if(filling)return;filling=true;
+  for(const s of sets){while(busy)await sleep(500);try{if(s.ps4)await trp(s);else await setIcon(s)}catch(e){}}
+  filling=false}
+
+async function details(s){
+  if(s.trpDone)return;s.trpDone=true;
+  if(s.ps4){
+    await trp(s);
+    await oneAtATime(()=>readPs4(s));
+    if(!s.trophies.length){const all=s.earned===s.total,none=s.earned===0;
+      s.trophies=Array.from({length:s.total||0},(_,i)=>({id:i,name:'Trophy '+i,detail:'',grade:'',known:all||none,unlocked:all}))}
+    for(const t of s.trophies){const f=s.files['TROP'+String(t.id).padStart(3,'0')+'.PNG'];if(f&&!t.icon)t.icon=url(f)}
+    draw();return}
+  draw();
+  await setIcon(s);
+  for(const t of s.trophies){if(current!==s){s.trpDone=false;return}
+    if(!t.icon){const r=await op(81,s.npwr+'|trop'+String(t.id).padStart(4,'0')+'.png');if(r.ok&&r.data.length){show(t,url(r.data))}}}}
+
+async function setIcon(s){if(s.icon||s.ps4)return;
+  for(const n of ['icon0_en-US.png','icon0.png']){const r=await op(81,s.npwr+'|'+n);if(r.ok&&r.data.length){show(s,url(r.data));return}}}
+
+function picture(o){if(!o.icon)return el('div','ph');const i=el('img','');i.alt='';i.src=o.icon;return i}
+function show(o,u){o.icon=u;if(o.img&&o.img.isConnected){const i=picture(o);o.img.replaceWith(i);o.img=i}}
+function drawProfiles(){const p=$('profile'),was=p.value;p.textContent='';p.append(new Option('All profiles',''));
+  for(const u of [...new Set(sets.map(s=>s.uid))])p.append(new Option(profileLabel(u),u));p.value=[...p.options].some(o=>o.value===was)?was:''}
+function counts(s){const known=s.trophies.length&&s.trophies.every(t=>t.known);
+  return[!s.ps4&&known?s.trophies.filter(t=>t.unlocked).length:s.earned,s.trophies.length||s.total||0]}
+function progress(s){const[got,total]=counts(s);return total?(got??'—')+'/'+total:'—'}
+const share=s=>{const[got,total]=counts(s);return total?(got||0)/total:0};
+const tag=s=>el('span','tag'+(s.ps4?' p4':''),s.ps4?'PS4':'PS5');
+function button(text,fn,off){const b=el('button','',text);b.disabled=busy||!!off;b.onclick=()=>run(fn);return b}
+const picked=new Set();let pickedIn=null;
+// Every word of the search has to fit. Grades and lock states match only themselves.
+function matches(t,search){
+  const grade={P:'platinum',G:'gold',S:'silver',B:'bronze'}[t.grade]||'';
+  const text=[nameOf(t),concealed(t)?'':t.detail,!t.group||t.group==='default'?'Base':t.group,t.known&&t.unlocked&&t.when?date12(t.when):''].join('\n').toLowerCase();
+  return search.toLowerCase().split(' ').filter(Boolean).every(w=>
+    w==='lock'||w==='locked'?t.known&&!t.unlocked:w==='unlock'||w==='unlocked'?t.known&&t.unlocked:
+    ['platinum','gold','silver','bronze'].includes(w)?grade===w:text.includes(w))}
+function draw(){
+  const q=$('query').value.toLowerCase(),u=$('profile').value,g=$('games'),by=$('sort').selectedIndex;
+  const top=g.scrollTop,ltop=$('list').scrollTop;g.textContent='';
+  const view=sets.filter(s=>(!u||s.uid===u)&&(!q||(s.name+' '+s.npwr+' '+(s.ps4?'ps4':'ps5')).toLowerCase().includes(q)));
+  const order=by===1?(a,b)=>share(b)-share(a):by===2?(a,b)=>counts(b)[1]-counts(a)[1]:(a,b)=>a.name.localeCompare(b.name);
+  view.sort((a,b)=>isRunning(b)-isRunning(a)||order(a,b));
+  for(const s of view){
+    const b=el('button','game'+(s===current?' on':''));const txt=el('div','grow'),line=el('div','line');
+    line.append(tag(s),el('span','name',s.name));
+    txt.append(line,el('div','count',progress(s)+(isRunning(s)?' · Running':'')),el('div','small',s.npwr),el('div','small','👤 '+(names[s.uid]||s.uid)));
+    s.img=picture(s);b.append(s.img,txt);b.onclick=()=>{current=s;$('find').value='';draw();details(s).catch(e=>log(e.message))};g.append(b)}
+  g.scrollTop=top;
+  const title=$('title'),bar=$('bar'),list=$('list');title.textContent='';bar.textContent='';list.textContent='';
+  const s=current;if(!s){title.textContent='Select a game';return}
+  const on=isRunning(s);
+  const head=el('div','grow',s.name+'  '+progress(s)+(on?'':' · Start the game to unlock'));
+  // the console's total can include trophies that only PSN sync added
+  if(s.trophies.length&&s.trophies.every(t=>t.known)&&s.tracker>counts(s)[0])
+    head.append(el('div','note','Console total: '+s.tracker+'. Sync trophies to restore the rest (also uploads local unlocks).'));
+  title.append(tag(s),head);
+  if(on)bar.append(button('Exit Game',()=>exitGame(s)));
+  else if(installed[s.npwr])bar.append(button('Launch Game',()=>launch(s)));
+  bar.append(button('Unlock All',()=>unlock(s,null),!on||s.trophies.length>0&&s.trophies.every(t=>t.grade==='P'||t.known&&t.unlocked)),button('Revert',()=>revert(s)),button('Backup',()=>backup(s)),
+    
+    button('Reset to 0%',()=>reset(s),s.ps4&&!on));
+  // the PS5 browser can't download or upload files
+  if(!onConsole)bar.append(button('Import',()=>{$('file').value='';$('file').click()}),button('Export',()=>exportZip(s)));
+  bar.append(hiddenSwitch());
+  const saved=button('Manage Backups',()=>showBackups(s));saved.style.marginLeft='auto';bar.append(saved);
+  if(pickedIn!==s){picked.clear();pickedIn=s}
+  const shown=s.trophies.filter(t=>matches(t,$('find').value));
+  if(s.trophies.length){
+    const sel=s.trophies.filter(t=>picked.has(t.id)),line=el('div','row picks');
+    const every=shown.length>0&&shown.every(t=>picked.has(t.id));
+    const all=el('button','',every?'Clear selection':'Select all');all.disabled=busy;
+    all.onclick=()=>{for(const t of shown)every?picked.delete(t.id):picked.add(t.id);draw()};
+    line.append(all,el('div','grow small',sel.length+' selected'));
+    if(sel.length){
+      line.append(button('Unlock',()=>unlockAll(s,sel),!on));
+      line.append(s.ps4?button('Lock',()=>lockMany(s,sel),!on):button('Lock',()=>ps5Lock(s,sel)));
+      line.append(button('Set date',()=>setDates(s,sel)),button('Remove date',()=>removeDates(s,sel)))}
+    list.append(line)}
+  for(const t of shown){
+    const covered=concealed(t),pic=picture(covered?{}:t);t.img=covered?null:pic;
+    const row=el('div','row');const txt=el('div','grow'),side=el('div','side');
+    txt.append(el('div','name',nameOf(t)),el('div','detail',covered?'':t.detail),el('div','small',!t.group||t.group==='default'?'Base':t.group));
+    const state=!t.known?'—':t.unlocked?(t.notOnConsole?'Not on console':'Unlocked'):'Locked';
+    side.append(el('div',t.grade,{P:'Platinum',G:'Gold',S:'Silver',B:'Bronze'}[t.grade]||''),el('div','small',state));
+    if(t.known&&t.unlocked&&t.when)side.append(el('div','small',date12(t.when)));
+    if(on&&t.grade!=='P'&&(t.notOnConsole||!(t.known&&t.unlocked)))side.append(button('Unlock',()=>unlock(s,t)));
+    if(s.ps4&&t.live&&on&&t.grade!=='P'&&t.unlocked)side.append(button('Lock',()=>ps4Lock(s,t)));
+    if(!s.ps4&&!on&&t.grade!=='P'&&t.known&&t.unlocked)side.append(button('Lock',()=>ps5Lock(s,[t])));
+    if(on===false&&t.known&&t.unlocked)side.append(button('Set date',()=>setDates(s,[t])));
+    if(on===false&&t.known&&t.unlocked&&t.when)side.append(button('Remove date',()=>removeDates(s,[t])));
+    const box=el('input');box.type='checkbox';box.checked=picked.has(t.id);box.disabled=busy;
+    box.onchange=()=>{box.checked?picked.add(t.id):picked.delete(t.id);draw()};
+    row.append(box,pic,txt,side);list.append(row)}
+  if(!s.trophies.length)list.append(el('div','row small',s.ps4?'Reading trophies...':'No trophies'));
+  list.scrollTop=ltop}
+
+async function run(fn){if(busy)return;busy=true;draw();try{await fn()}catch(e){log(e.message)}busy=false;draw()}
+
+async function keepOriginal(s){if(s.noData)return;
+  try{const had=(await backups(s)).includes('original');await call('/save',{...ids(s),b:'original'});if(!had)log('Original state kept for '+s.name)}catch(e){if(!e.message.startsWith('no trophy data'))throw e}}
+async function needRunning(s){await updateRunning();if(!isRunning(s)){log('Start '+s.name+' on the PS5 first');return false}return true}
+async function closeGames(){await updateRunning();
+  for(const t of running){log('Closing '+t+'...');const r=await op(37,t);if(!r.ok){log('Could not close '+t+'. Close it on the PS5 and try again.');return false}}
+  if(running.length)await sleep(3000);await updateRunning();return true}
+
+function report(s,r,what){
+  log(r.ok?r.text:what+' failed: '+r.text)}
+
+const same=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+let stopAll=false;
+// Settings, kept in this browser. The defaults are how Unlock All already behaved.
+const prefs={mode5:'slow',mode4:'fast',delay:2};
+try{Object.assign(prefs,JSON.parse(localStorage.getItem('unlockPrefs')||'{}'))}catch(e){}
+let logOn=false;try{logOn=localStorage.getItem('showLog')==='1'}catch(e){}
+const logBox=()=>{$('log').style.display=logOn?'':'none';$('log').scrollTop=1e9};logBox();
+$('gear').onclick=()=>{$('showLog').checked=logOn;for(const k in prefs)$(k).value=prefs[k];$('settings').style.display='flex'};
+$('cancelSet').onclick=()=>$('settings').style.display='none';
+$('stopPayload').onclick=async()=>{$('settings').style.display='none';
+  if(!await ask('Stop the payload? Send it again to use Trophy Manager.'))return;
+  try{await call('/stop',{});log('Payload stopped')}catch(e){log(e.message)}};
+$('saveSet').onclick=()=>{logOn=$('showLog').checked;try{localStorage.setItem('showLog',logOn?'1':'0')}catch(e){}logBox();prefs.mode5=$('mode5').value;prefs.mode4=$('mode4').value;
+  prefs.delay=Math.min(60,Math.max(.5,+$('delay').value||2));
+  try{localStorage.setItem('unlockPrefs',JSON.stringify(prefs))}catch(e){}
+  $('settings').style.display='none'};
+
+async function unlockAll(s,only){
+  if(!await needRunning(s))return;
+  const todo=(only||s.trophies).filter(t=>t.grade!=='P'&&!(t.known&&t.unlocked));
+  if(!todo.length){log('Nothing left to unlock');return}
+  if(!await ask('Unlock '+todo.length+' trophies in '+s.name+', one at a time? Keep the console offline from PSN.'))return;
+  await keepOriginal(s);
+  stopAll=false;let done=0;
+  const stop=el('button','','Stop');stop.onclick=()=>{stopAll=true;stop.disabled=true};
+  try{for(const t of todo){
+    if(stopAll)break;
+    await updateRunning();if(!isRunning(s)){log('The game is no longer running');break}
+    $('bar').textContent='';$('bar').append(el('span','','Unlocking '+(done+1)+' of '+todo.length+': '+nameOf(t)),stop);
+    const r=await op(82,s.ps4?'probe:ps4unlock:'+t.id+which(s):'unlock:'+t.id+who(s));
+    if(!r.ok||!(s.ps4?/\b0 still locked/:/ ok=1 fail=0 /).test(r.text)){
+      log(r.text.includes('another profile')?r.text:'Stopped at "'+nameOf(t)+'". Close the game, open it again, then unlock the rest.');break}
+    done++;t.known=true;t.unlocked=true;t.notOnConsole=false;t.when=new Date();
+    log('Unlocked '+done+' of '+todo.length+': '+nameOf(t));
+    if(done<todo.length)await sleep(prefs.delay*1000)}}
+  finally{if(!done)log('Unlocked 0 of '+todo.length)}
+  s.trpDone=false;await load()}
+
+async function unlock(s,t){
+  if(!t&&prefs[s.ps4?'mode4':'mode5']==='slow')return unlockAll(s);
+  if(!await needRunning(s))return;
+  const left=s.trophies.filter(t=>t.grade!=='P'&&!(t.known&&t.unlocked)).length;
+  if(!t&&s.trophies.length&&!left){log('Nothing left to unlock');return}
+  if(!await ask('Unlock '+(t?'"'+nameOf(t)+'"':left?left+' locked trophies':'all trophies')+' in '+s.name+'? Keep the console offline from PSN.'))return;
+  await keepOriginal(s);
+  const before=s.trp&&s.trp.slice();
+  log('Unlocking...');
+  const r=await op(82,s.ps4?'probe:ps4unlock:'+(t?t.id:'all')+which(s):(t?'unlock:'+t.id:'unlock:all')+who(s));
+  report(s,r,'Unlock');if(!r.ok)return;
+  if(s.ps4){await sleep(8000);s.trpDone=false}
+  else for(let i=0;i<(t?30:10);i++){await sleep(t?300:1000);const l=await op(80);
+    const now=l.ok&&parseList(l.data).find(x=>x.npwr===s.npwr&&x.uid===s.uid);
+    if(now&&now.trp.length&&!(before&&same(now.trp,before)))break}
+  await load();
+  const after=!s.ps4&&sets.find(x=>x.npwr===s.npwr&&x.uid===s.uid);
+  if(after)log('PS5 check: trophy file marks '+after.trophies.filter(x=>x.unlocked).length+(t?', trophy '+t.id+(after.trophies.some(x=>x.id===t.id&&x.unlocked)?' unlocked':' locked'):''))}
+
+async function ps4Lock(s,t){
+  if(!await needRunning(s))return;
+  if(!await ask('Lock '+(t?'"'+nameOf(t)+'"':'all trophies')+' in '+s.name+'? Keep the console offline from PSN.'))return;
+  await keepOriginal(s);
+  const r=await op(82,'probe:ps4lock:'+s.npwr+':'+(t?t.id:'all')+who(s));
+  report(s,r,'Lock');if(!r.ok)return;
+  await sleep(8000);await load()}
+
+async function lockMany(s,sel){
+  if(!await needRunning(s))return;
+  const todo=sel.filter(t=>t.live&&t.unlocked&&t.grade!=='P');
+  if(!todo.length){log('Nothing selected can be locked');return}
+  if(!await ask('Lock '+todo.length+' trophies in '+s.name+'? Keep the console offline from PSN.'))return;
+  await keepOriginal(s);let done=0;
+  for(const t of todo){
+    const r=await op(82,'probe:ps4lock:'+s.npwr+':'+t.id+who(s));
+    if(!r.ok){report(s,r,'Lock of "'+nameOf(t)+'"');break}
+    done++;await sleep(1000)}
+  log('Locked '+done+' of '+todo.length);await sleep(8000);s.trpDone=false;await load()}
+
+async function ps5Lock(s,sel){
+  const todo=sel.filter(t=>t.known&&t.unlocked&&t.grade!=='P');
+  if(!todo.length){log('Nothing selected can be locked');return}
+  if(!await ask('Lock '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'? A running game is closed.'))return;
+  if(!await closeGames())return;
+  await call('/lock',ids(s),todo.map(t=>t.id+t.grade).join(','));
+  log('Locked '+todo.length);s.trpDone=false;await load()}
+
+// MM/DD/YYYY, hh:mm:ss AM
+function date12(d){const p=n=>String(n).padStart(2,'0');
+  return p(d.getMonth()+1)+'/'+p(d.getDate())+'/'+d.getFullYear()+', '+p(d.getHours()%12||12)+':'+p(d.getMinutes())+':'+p(d.getSeconds())+(d.getHours()<12?' AM':' PM')}
+
+async function setDates(s,sel){
+  const todo=sel.filter(t=>t.known&&t.unlocked);
+  if(!todo.length){log('Nothing selected is unlocked');return}
+  const now=date12(todo[0].when||new Date());
+  $('dateIn').value=now.slice(0,10);$('timeIn').value=now.slice(12,20);$('ampm').value=now.slice(21);
+  $('gapIn').value=5;$('gapRow').hidden=todo.length<2;
+  if(!await ask('Set the unlock date of '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'. A running game is closed.',true))return;
+  const m=($('dateIn').value.trim()+' '+$('timeIn').value.trim()+' '+$('ampm').value).match(/^(\d\d?)\/(\d\d?)\/(\d{4}) (\d\d?):(\d\d)(?::(\d\d))? ([AP])M$/),gap=Number($('gapIn').value);
+  const when=m&&new Date(+m[3],m[1]-1,+m[2],m[4]%12+(m[7]==='P'?12:0),+m[5],+(m[6]||0));
+  if(!m||+m[3]<2000||+m[3]>2090||when.getMonth()!==m[1]-1||when.getDate()!==+m[2]||+m[4]<1||+m[4]>12||+m[5]>59||+(m[6]||0)>59){log('Bad date or time, use MM/DD/YYYY and hh:mm:ss');return}
+  if(!Number.isInteger(gap)||gap<0||gap>1440){log('Gap must be 0 to 1440 minutes');return}
+  if(!await closeGames())return;
+  await keepOriginal(s);
+  // microseconds since year 1, built as text to stay exact
+  const us=(when.getTime()+62135596800000)+'000';
+  const r=await op(82,(s.ps4?'probe:trpdate:':'probe:trpdate5:')+us+':'+gap*60000000+':'+s.npwr+':'+s.uid+':'+todo.map(t=>t.id).join(','));
+  if(!r.ok){log('Set date failed: '+r.text);return}
+  log(r.text);
+  // show the new dates without reading the list again (a PS4 read attaches to the system UI)
+  todo.forEach((t,i)=>t.when=new Date(when.getTime()+i*gap*60000));draw()}
+
+async function removeDates(s,sel){
+  const todo=sel.filter(t=>t.known&&t.unlocked&&t.when);
+  if(!todo.length){log('Nothing selected has a date');return}
+  if(!await ask('Remove the unlock date from '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'? A running game is closed.'))return;
+  if(!await closeGames())return;
+  await keepOriginal(s);
+  const r=await op(82,(s.ps4?'probe:trpblank:':'probe:trpblank5:')+s.npwr+':'+s.uid+':'+todo.map(t=>t.id).join(','));
+  if(!r.ok){log('Remove date failed: '+r.text);return}
+  log(r.text);s.trpDone=false;await load()}
+
+async function reset(s){
+  if(s.ps4)return ps4Lock(s,null);
+  if(!await ask('Reset all trophies in '+s.name+'? A running game is closed.'))return;
+  if(!await closeGames())return;
+  await call('/reset',ids(s));log('Reset done. Reopen the game; restart the console only if it still shows the old trophies.');await load()}
+
+const onConsole=/PlayStation/i.test(navigator.userAgent);
+if(onConsole)document.documentElement.classList.add('tv');
+const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return''+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds())};
+async function backup(s){const b=stamp();await call('/save',{...ids(s),b});log('Saved on the console: backup '+b)}
+
+async function restore(s,b,question){
+  if(!await ask(question))return;
+  if(!await closeGames())return;
+  await call('/restore',{...ids(s),b});
+  log(s.ps4?'Trophies restored. Open the game to load them.':'Trophies restored. Reopen the game; restart the console only if it still shows the old trophies.');
+  await load()}
+
+async function revert(s){
+  if(!(await backups(s)).includes('original')){log('No original state saved yet for '+s.name);return}
+  await restore(s,'original','Revert '+s.name+' to its original trophies? A running game is closed.')}
+
+// "20261226-201157" -> "26 Dec 2026, 20:11"
+function backupName2(b){const m=b.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);if(b==='original')return'Original';
+  return m?+m[3]+' '+'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m[2]-1]+' '+m[1]+', '+m[4]+':'+m[5]:b}
+
+async function showBackups(s){
+  const all=(await backups(s)).filter(b=>b!=='import'&&b!=='export').sort().reverse();
+  busy=false;draw();const list=$('list');list.textContent='';
+  const head=el('div','row');const close=el('button','','Close');close.onclick=draw;head.append(el('div','grow name','Saved Backups'),close);list.append(head);
+  for(const b of all){const row=el('div','row');row.append(el('div','grow',backupName2(b)),button('Restore',()=>restore(s,b,'Restore the '+backupName2(b)+' backup for '+s.name+'? A running game is closed.')),
+    button('Delete',()=>removeBackup(s,b)));list.append(row)}
+  if(!all.length)list.append(el('div','row sub','None yet'));
+  await new Promise(r=>close.addEventListener('click',r,{once:true}))}
+
+async function removeBackup(s,b){
+  if(await ask(b==='original'
+    ?'WARNING: delete the ORIGINAL backup of '+s.name+'? Revert will no longer bring back these trophies, and the next change saves the state at that time as the new original. This cannot be undone.'
+    :'Delete the '+backupName2(b)+' backup of '+s.name+'? This cannot be undone.')){
+    await call('/delete',{...ids(s),b});log('Deleted backup: '+backupName2(b))}
+  await showBackups(s)}
+
+function stateFiles(s){const n=s.npwr;return s.ps4?['trophy/data/'+n+'/trophy.img','trophy/data/'+n+'/sealedkey']:
+  ['np_uds/nobackup/stats/'+n+'/stats.dat','np_uds/nobackup/data/'+n+'/events.dat','np_uds/nobackup/events/'+n+'/events.dat','trophy2/nobackup/data/'+n+'/TRPTITLE.DAT']}
+const flat=f=>f.replaceAll('/','_');
+
+const crcTable=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^(n>>>1):n>>>1;return n>>>0});
+function crc(d){let c=~0;for(const x of d)c=crcTable[(c^x)&255]^(c>>>8);return(~c)>>>0}
+function zipStore(files){const parts=[],dir=[];let pos=0;
+  const rec=(len,fill)=>{const b=new Uint8Array(len);fill(new DataView(b.buffer));return b};
+  for(const[name,data]of files){const n=enc.encode(name),c=crc(data);
+    const h=rec(30,v=>{v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(12,0x21,true);v.setUint32(14,c,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,n.length,true)});
+    dir.push(rec(46,v=>{v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint16(14,0x21,true);v.setUint32(16,c,true);v.setUint32(20,data.length,true);v.setUint32(24,data.length,true);v.setUint16(28,n.length,true);v.setUint32(42,pos,true)}),n);
+    parts.push(h,n,data);pos+=30+n.length+data.length}
+  const size=dir.reduce((a,b)=>a+b.length,0);
+  const end=rec(22,v=>{v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,size,true);v.setUint32(16,pos,true)});
+  return new Blob([...parts,...dir,end])}
+async function unzip(d){const v=new DataView(d.buffer),files={};let e=d.length-22;
+  while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw Error('Not a zip file');
+  let p=v.getUint32(e+16,true);
+  for(let i=v.getUint16(e+10,true);i>0;i--){const method=v.getUint16(p+10,true),size=v.getUint32(p+20,true),nl=v.getUint16(p+28,true),lo=v.getUint32(p+42,true);
+    const name=dec.decode(d.subarray(p+46,p+46+nl)).replaceAll('\\','/');
+    const at=lo+30+v.getUint16(lo+26,true)+v.getUint16(lo+28,true);let data=d.subarray(at,at+size);
+    if(method===8){if(!window.DecompressionStream)throw Error('This browser cannot open that zip. Use a PC or phone browser.');
+      data=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}
+    else if(method!==0)throw Error('Unsupported zip');
+    files[name]=data;p+=46+nl+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+  return files}
+
+// account id of a profile, read from any of its PS5 trophy files
+function accountId(uid){const own=sets.find(x=>x.uid===uid&&!x.ps4&&x.trp&&x.trp.length>=0x20C);
+  return own?Array.from(own.trp.subarray(0x200,0x208),b=>b.toString(16).padStart(2,'0')).join(''):uid}
+function profileLabel(uid){const a=accountId(uid);return(names[uid]||uid)+(a===uid?'':' ('+a+')')}
+
+// game_account_date-time_hash
+function backupName(s){
+  const acc=accountId(s.uid);
+  let h=2166136261;for(const b of (!s.ps4&&s.trp)||enc.encode(s.trophies.filter(t=>t.unlocked).map(t=>t.id).join(',')))h=Math.imul(h^b,16777619)>>>0;
+  return s.npwr+'_'+acc+'_'+stamp()+'_'+h.toString(16).padStart(8,'0')+'.zip'}
+
+async function exportZip(s){
+  await call('/save',{...ids(s),b:'export'});await packZip(s,'export')}
+async function packZip(s,b){
+  const out=[],have=[],missing=[];let tracker=false;
+  const get=async f=>{const r=await post('/file?'+new URLSearchParams({...ids(s),b,f}));return r.ok?new Uint8Array(await r.arrayBuffer()):null};
+  for(const rel of stateFiles(s)){const d=await get(flat(rel));if(d){out.push([rel,d]);have.push(rel)}else missing.push(rel)}
+  const db=await get('tracker.db');if(db){out.push(['tracker.db',db]);tracker=true}
+  out.push(['manifest.json',enc.encode(JSON.stringify({Game:s.name,Npwr:s.npwr,User:s.uid,Account:accountId(s.uid),Ps4:s.ps4||false,Files:have,Missing:missing,Tracker:tracker,
+    Unlocked:s.trophies.some(t=>t.known)?s.trophies.filter(t=>t.known&&t.unlocked).map(t=>t.id):null}))]);
+  const a=el('a');a.href=URL.createObjectURL(zipStore(out));a.download=backupName(s);document.body.append(a);a.click();a.remove();
+  log('Exported '+a.download)}
+
+async function importZip(s,file){
+  const z=await unzip(new Uint8Array(await file.arrayBuffer()));
+  if(!z['manifest.json'])throw Error('Not a trophy backup');
+  const m=JSON.parse(dec.decode(z['manifest.json']).replace(/^\uFEFF/,''));
+  if(m.Npwr!==s.npwr||m.Ps4!==!!s.ps4){log('That backup is for '+m.Game+' ('+m.Npwr+')');return}
+  // The payload re-signs PS5 files and copies a PS4 image into this profile's own.
+  const allowed=stateFiles(s);
+  if(m.Files.concat(m.Missing).some(f=>!allowed.includes(f))||m.Files.some(f=>!z[f]))throw Error('Backup is damaged or has unexpected files');
+  await call('/put',{...ids(s),b:'import',f:'clear'});
+  for(const f of m.Files)await call('/put',{...ids(s),b:'import',f:flat(f)},z[f]);
+  if(m.Tracker&&z['tracker.db'])await call('/put',{...ids(s),b:'import',f:'tracker.db'},z['tracker.db']);
+  const trp=z['trophy2/nobackup/data/'+s.npwr+'/TRPTITLE.DAT'],to=accountId(s.uid);
+  const from=trp&&trp.length>=0x20C?Array.from(trp.subarray(0x200,0x208),b=>b.toString(16).padStart(2,'0')).join(''):m.Account||'';
+  const other=m.User!==s.uid||(from.length===16&&to.length===16&&from!==to);
+  await restore(s,'import',(other?'This backup is from a different account'+(from.length===16?' ('+from+')':'')+'. You are importing it into '+profileLabel(s.uid)+'. ':'')+'Import this backup into '+s.name+'? A running game is closed.')}
+
+async function exitGame(s){
+  if(!await ask('Exit '+s.name+'? Unsaved progress may be lost.'))return;
+  if(await closeGames())log(s.name+' closed')}
+
+async function launch(s){
+  await updateRunning();const title=titleOf(s);
+  if(running.some(t=>t!==title)){if(!await ask('Launch '+s.name+'? The game that is running will be closed.'))return;if(!await closeGames())return}
+  log('Launching '+s.name+'...');const r=await op(44,title);
+  log(r.ok?s.name+' launched':'Not launched: '+r.text);await sleep(3000);await updateRunning()}
+
+// every backup on the console, listed games or not
+async function showManager(){
+  const text=await (await call('/allbackups',{})).text(),box=$('managerList');box.textContent='';
+  const all=text.split('\n').filter(Boolean).map(l=>{const[npwr,uid,acc,b,ps4,name]=l.split('|');return{npwr,uid,acc,b,ps4:ps4==='1',name}});
+  for(const x of all){const own=sets.find(y=>y.npwr===x.npwr&&y.uid===x.uid);x.name=own?own.name:x.name||x.npwr}
+  all.sort((a,b)=>a.name.localeCompare(b.name)||a.uid.localeCompare(b.uid)||b.b.localeCompare(a.b));
+  const picks=[],bar=$('managerBar');bar.textContent='';
+  const picked=()=>picks.filter(p=>p.tick.checked),what=p=>backupName2(p.b)+' · '+p.s.name;
+  const bulk=(label,fn)=>{const k=el('button','',label);k.onclick=()=>{const l=picked();run(async()=>{await fn(l);await showManager()})};bar.append(k);return k};
+  const every=el('button','','Select all');bar.append(every);
+  const many=[bulk('Restore',async l=>{
+    if(new Set(l.map(p=>p.s.npwr+p.s.uid)).size<l.length){await ask('Select only one backup per game to restore.');return}
+    if(!await ask('Restore '+l.length+' selected? A running game is closed.')||!await closeGames())return;
+    for(const p of l){await call('/restore',{...ids(p.s),b:p.b});log('Restored: '+what(p))}
+    await load()})];
+  if(!onConsole)many.push(bulk('Export',async l=>{for(const p of l){await packZip(p.s,p.b);await sleep(400)}}));
+  many.push(bulk('Delete',async l=>{const o=l.filter(p=>p.b==='original').length;
+    if(!await ask('Delete '+l.length+' selected? This cannot be undone.'+(o?' '+o+' of them are originals, so Revert will no longer work for those.':'')))return;
+    for(const p of l){await call('/delete',{...ids(p.s),b:p.b});log('Deleted backup: '+what(p))}}));
+  const count=el('span','sub','0 selected');bar.append(count);
+  const update=()=>{const n=picked().length;count.textContent=n+' selected';every.textContent=n&&n===picks.length?'Select none':'Select all';for(const k of many)k.disabled=!n};
+  every.onclick=()=>{const on=picked().length<picks.length;for(const p of picks)p.tick.checked=on;update()};
+  let group='',card;
+  for(const x of all){const key=x.npwr+x.uid;
+    if(key!==group){group=key;card=el('div','card');const head=el('div','head'),line=el('div','line');line.append(tag(x),el('span','name',x.name));
+      head.append(line,el('div','small',(names[x.uid]||x.uid)+(x.acc?' · '+x.acc:'')));card.append(head);box.append(card)}
+    const s={npwr:x.npwr,uid:x.uid,ps4:x.ps4,name:x.name,trophies:[]},row=el('div','row');
+    const act=(label,fn)=>{const k=el('button','',label);k.onclick=()=>run(async()=>{await fn();await showManager()});row.append(k);return k};
+    const tick=el('input');tick.type='checkbox';tick.onchange=update;picks.push({tick,s,b:x.b});
+    row.append(tick,el('div','grow',backupName2(x.b)));
+    act('Restore',()=>restore(s,x.b,'Restore the '+backupName2(x.b)+' backup for '+x.name+'? A running game is closed.'));
+    if(!onConsole)act('Export',()=>packZip(s,x.b));
+    const del=act('Delete',async()=>{if(await ask('Delete the '+backupName2(x.b)+' backup of '+x.name+'? This cannot be undone.'+(x.b==='original'?' Revert will no longer bring back these trophies.':''))){await call('/delete',{...ids(s),b:x.b});log('Deleted backup: '+backupName2(x.b))}});
+    del.classList.add('del');card.append(row)}
+  if(!all.length)box.append(el('div','row sub','None yet'));
+  update();$('manager').style.display='flex'}
+$('manage').onclick=()=>run(showManager);$('closeManager').onclick=()=>$('manager').style.display='none';
+
+$('file').onchange=()=>{const f=$('file').files[0];if(f&&current)run(()=>importZip(current,f))};
+$('query').oninput=draw;$('find').oninput=draw;$('profile').onchange=draw;$('sort').onchange=draw;
+$('refresh').onclick=()=>run(async()=>{if(current)current.trpDone=false;await load()});
+setInterval(async()=>{if(busy||document.hidden)return;const was=running.join();try{await updateRunning()}catch(e){return}if(running.join()!==was&&!busy)draw()},5000);
+run(load);
+</script></body></html>

@@ -1,0 +1,6 @@
+bin/
+obj/
+build/
+*.elf
+*.zip
+*.bin
