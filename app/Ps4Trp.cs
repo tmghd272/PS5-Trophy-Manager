@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // PS4 TROPHY.TRP: a big-endian file table. Icons are plain PNG; the XML with
 // names is AES-128-CBC encrypted with a key derived from the user's trophy key.

@@ -1,4 +1,4 @@
-<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Trophy Manager by TMGHD272</title><style>
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Trophy Manager by TMGHD272</title><link rel=icon type="image/png" href="/icon.png"><style>
 :root{color-scheme:dark}*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:#666 transparent}
 body{margin:0;padding:14px;gap:10px;background:#1e1e1e;color:#fff;font:14px Inter,"Segoe UI",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column}
 .top{display:flex;gap:8px}#query{flex:1;min-width:0}#profile{min-width:180px}#sort{width:150px}
@@ -123,6 +123,10 @@ function hiddenSwitch(){const l=el('label','check'),c=el('input');c.type='checkb
 const titleOf=s=>installed[s.npwr]||s.title;
 const isRunning=s=>running.some(t=>t===installed[s.npwr]||t===s.title);
 
+// which games have an original saved, so Revert is only offered when it works
+let originals=new Set();
+async function readOriginals(){try{const t=await(await call('/allbackups',{})).text();
+  originals=new Set(t.split('\n').map(l=>l.split('|')).filter(p=>p[3]==='original').map(p=>p[0]+p[1]))}catch(e){}}
 async function backups(s){const r=await call('/backups',{n:s.npwr,u:s.uid});return(await r.text()).split('\n').filter(Boolean)}
 
 function parseTrp(d){const v=new DataView(d.buffer),files={};if(d.length<0x80||v.getUint32(0)!==0xDCA24D00)return files;
@@ -220,7 +224,7 @@ function draw(){
   title.append(tag(s),head);
   if(on)bar.append(button('Exit Game',()=>exitGame(s)));
   else if(installed[s.npwr])bar.append(button('Launch Game',()=>launch(s)));
-  bar.append(button('Unlock All',()=>unlock(s,null),!on||s.trophies.length>0&&s.trophies.every(t=>t.grade==='P'||t.known&&t.unlocked)),button('Revert',()=>revert(s)),button('Backup',()=>backup(s)),
+  bar.append(button('Unlock All',()=>unlock(s,null),!on||s.trophies.length>0&&s.trophies.every(t=>t.grade==='P'||t.known&&t.unlocked)),button('Revert',()=>revert(s),!originals.has(s.npwr+s.uid)),button('Backup',()=>backup(s)),
     
     button('Reset to 0%',()=>reset(s),s.ps4&&!on));
   // the PS5 browser can't download or upload files
@@ -258,7 +262,7 @@ function draw(){
   if(!s.trophies.length)list.append(el('div','row small',s.ps4?'Reading trophies...':'No trophies'));
   list.scrollTop=ltop}
 
-async function run(fn){if(busy)return;busy=true;draw();try{await fn()}catch(e){log(e.message)}busy=false;draw()}
+async function run(fn){if(busy)return;busy=true;draw();try{await fn()}catch(e){log(e.message)}await readOriginals();busy=false;draw()}
 
 async function keepOriginal(s){if(s.noData)return;
   try{const had=(await backups(s)).includes('original');await call('/save',{...ids(s),b:'original'});if(!had)log('Original state kept for '+s.name)}catch(e){if(!e.message.startsWith('no trophy data'))throw e}}
@@ -413,12 +417,12 @@ async function revert(s){
   await restore(s,'original','Revert '+s.name+' to its original trophies? A running game is closed.')}
 
 // "20261226-201157" -> "26 Dec 2026, 20:11"
-function backupName2(b){const m=b.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);if(b==='original')return'Original';
+function backupName2(b){const m=b.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);if(b==='original')return'Original';if(b==='auto')return'Automatic';
   return m?+m[3]+' '+'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[m[2]-1]+' '+m[1]+', '+m[4]+':'+m[5]:b}
 
 async function showBackups(s){
   const all=(await backups(s)).filter(b=>b!=='import'&&b!=='export').sort().reverse();
-  busy=false;draw();const list=$('list');list.textContent='';
+  await readOriginals();busy=false;draw();const list=$('list');list.textContent='';
   const head=el('div','row');const close=el('button','','Close');close.onclick=draw;head.append(el('div','grow name','Saved Backups'),close);list.append(head);
   for(const b of all){const row=el('div','row');row.append(el('div','grow',backupName2(b)),button('Restore',()=>restore(s,b,'Restore the '+backupName2(b)+' backup for '+s.name+'? A running game is closed.')),
     button('Delete',()=>removeBackup(s,b)));list.append(row)}

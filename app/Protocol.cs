@@ -9,7 +9,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace PS5Upload
+namespace TrophyManager
 {
     // Protocol commands
 
@@ -110,7 +110,7 @@ namespace PS5Upload
 
         /// <summary>
         /// Broadcasts a UDP discovery probe; the running payload answers
-        /// "PS5SUITE|&lt;port&gt;|&lt;ver&gt;" with its real IP + bound port.
+        /// "TROPHYMGR|&lt;port&gt;" with its real IP + bound port.
         /// Returns null when nothing answers within the timeout.
         /// </summary>
         public static async Task<(string ip, int port)?> DiscoverPS5Async(int timeoutMs = 2500, CancellationToken ct = default)
@@ -124,7 +124,7 @@ namespace PS5Upload
             {
                 using var udp = new UdpClient();
                 udp.EnableBroadcast = true;
-                var probe = Encoding.ASCII.GetBytes("PS5SUITE_DISCOVER");
+                var probe = Encoding.ASCII.GetBytes("TROPHYMGR_DISCOVER");
 
                 var targets = new List<IPEndPoint>();
                 foreach (var dp in discoveryPorts)
@@ -172,7 +172,7 @@ namespace PS5Upload
                     var res = await recvTask;
                     string msg = Encoding.ASCII.GetString(res.Buffer);
                     var p = msg.Split('|');
-                    if (p.Length >= 2 && p[0] == "PS5SUITE" && int.TryParse(p[1], out int port))
+                    if (p.Length >= 2 && p[0] == "TROPHYMGR" && int.TryParse(p[1], out int port))
                         return (res.RemoteEndPoint.Address.ToString(), port);
                 }
                 return null;

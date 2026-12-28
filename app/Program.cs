@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 public partial class App : Application
 {

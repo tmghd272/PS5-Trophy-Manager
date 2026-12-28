@@ -42,7 +42,7 @@
 ## How it works
 
 - A payload runs on the PS5 and reads and writes the console's trophy files
-- It serves the web panel at `http://<console-ip>:2727`, for a phone, a PC or the PS5 browser. If that port is taken it uses the next free one, and the start-up notification shows the address
+- It serves the web panel at `http://<PS5 IP>:2727/`, for a phone, a PC or the PS5 browser. If that port is taken it uses the next free one, and the start-up notification shows the address
 - The desktop app, if you want it, connects to the same payload over your network
 
 ---

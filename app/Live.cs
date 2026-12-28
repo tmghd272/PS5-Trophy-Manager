@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // Names and earned states for a running PS4 game, read from the game itself.
 public partial class MainWindow

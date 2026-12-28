@@ -11,7 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Microsoft.Data.Sqlite;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // Unlock, reset, backup/import/export, PS4 lists and diagnostics. All of it
 // uses commands the stock PS5 Suite server already has.

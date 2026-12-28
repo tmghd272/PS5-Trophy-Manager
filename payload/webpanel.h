@@ -61,11 +61,26 @@ static int tm_account(const char *uid, char out[17]) {
     return found;
 }
 
+// Creates the folders above a backup folder; only used when something is saved.
+static void tm_mkparent(const char *dir) {
+    char p[PATH_MAX];
+    mkdir(TM_ROOT, 0755);
+    mkdir(TM_ROOT "/backups", 0700);
+    snprintf(p, sizeof(p), "%s", dir);
+    char *s = strrchr(p, '/'); if (s) *s = 0;
+    mkdir(p, 0700);
+}
+
+static void tm_rmparent(const char *dir) {   // only removes it when empty
+    char p[PATH_MAX];
+    snprintf(p, sizeof(p), "%s", dir);
+    char *s = strrchr(p, '/'); if (s) *s = 0;
+    rmdir(p);
+}
+
 // backups/<game>_<account>_<profile>; folders made by older versions get the account added
 static void tm_bakdir(char *out, size_t sz, const char *npwr, const char *uid, const char *name) {
     char acc[17] = "", old[PATH_MAX] = "";
-    mkdir(TM_ROOT, 0755);
-    mkdir(TM_ROOT "/backups", 0700);
     if (tm_account(uid, acc)) snprintf(out, sz, TM_ROOT "/backups/%s_%s_%s", npwr, acc, uid);
     else snprintf(out, sz, TM_ROOT "/backups/%s_%s", npwr, uid);
     struct stat st;
@@ -82,7 +97,6 @@ static void tm_bakdir(char *out, size_t sz, const char *npwr, const char *uid, c
         closedir(d);
     }
     if (old[0] && (!acc[0] || rename(old, out) != 0)) snprintf(out, sz, "%s", old);
-    mkdir(out, 0700);
     if (name) { size_t l = strlen(out); snprintf(out + l, sz - l, "/%s", name); }
 }
 
@@ -115,6 +129,7 @@ static int tm_save(const char *npwr, const char *uid, int ps4, const char *name)
     if (!strcmp(name, "original") && stat(dir, &st) == 0) return 1;   // never overwritten
     tm_bakdir(part, sizeof(part), npwr, uid, ".part");
     int n = tm_files(npwr, ps4, f), copied = 0;
+    tm_mkparent(part);
     mkdir(part, 0700);
     for (int i = 0; i < n; i++) { tm_flat(flat, sizeof(flat), f[i]);
         snprintf(dst, sizeof(dst), "%s/%s", part, flat); unlink(dst); }
@@ -127,7 +142,7 @@ static int tm_save(const char *npwr, const char *uid, int ps4, const char *name)
         if (trophy_copy(src, dst) != 0) return -1;
         copied++;
     }
-    if (!copied) return 0;
+    if (!copied) { rmdir(part); tm_rmparent(part); return 0; }
     snprintf(src, sizeof(src), "/user/home/%s/" TM_DB, uid);
     snprintf(dst, sizeof(dst), "%s/tracker.db", part);
     if (file_exists(src) && (tm_db_busy(uid) || trophy_copy(src, dst) != 0)) return -1;
@@ -138,6 +153,15 @@ static int tm_save(const char *npwr, const char *uid, int ps4, const char *name)
         rmdir(dir);
     }
     return rename(part, dir) == 0 ? copied : -1;
+}
+
+// The automatic backup, taken once. 1 = there is one, 0 = nothing to save, -1 = failed.
+static int tm_save_auto(const char *npwr, const char *uid) {
+    char dir[PATH_MAX]; struct stat st;
+    tm_bakdir(dir, sizeof(dir), npwr, uid, "auto");
+    if (stat(dir, &st) == 0) return 1;
+    int r = tm_save(npwr, uid, 0, "auto");
+    return r > 0 ? 1 : r;
 }
 
 // Puts one game's row back from a backup database, or zeroes it (bak == NULL).
@@ -659,6 +683,10 @@ static void web_serve_one(int cs) {
     *body = 0; body += 4;
     char method[8] = "", target[1024] = "";
     sscanf(req, "%7s %1023s", method, target);
+    if (!strcmp(method, "GET") && (!strcmp(target, "/icon.png") || !strcmp(target, "/favicon.ico"))) {
+        tm_reply(cs, 200, 0, g_trophy_icon_png, g_trophy_icon_png_len, "image/png");
+        close(cs); return;
+    }
     if (!strcmp(method, "GET")) {   // the page, however the browser asks for it
         tm_reply(cs, 200, 0, g_webui_html, strlen(g_webui_html), "text/html; charset=utf-8");
         close(cs); return;
@@ -750,7 +778,9 @@ static void web_serve_one(int cs) {
             snprintf(p, sizeof(p), "%s/%s", dir, e->d_name); unlink(p);
         }
         if (d) closedir(d);
-        tm_text(cs, rmdir(dir) == 0 ? NULL : "could not delete the backup");
+        int gone = rmdir(dir) == 0;
+        if (gone) tm_rmparent(dir);
+        tm_text(cs, gone ? NULL : "could not delete the backup");
     } else if (!strcmp(target, "/restore") && name[0]) {
         tm_text(cs, tm_restore(npwr, uid, ps4, name));
     } else if (!strcmp(target, "/lock") && !ps4) {
@@ -783,6 +813,7 @@ static void web_serve_one(int cs) {
             tm_text(cs, NULL);
         } else if (!strcmp(target, "/put")) {
             if (!strcmp(name, "original")) goto done;
+            tm_mkparent(dir);
             mkdir(dir, 0700);
             FILE *fp = fopen(p, "wb");
             int w = fp && fwrite(data, 1, len, fp) == len;

@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // Settings, cache and logs stay in the app's own folder. Backups stay in Documents.
 internal static class Storage

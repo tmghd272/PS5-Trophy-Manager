@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // PS5 trophy files name their owner (account id, profile id) once and are
 // protected by a SHA-256 after every 0x400 bytes, so another account's files

@@ -10,7 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 public partial class MainWindow
 {

@@ -1,6 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="PS5Upload.MainWindow"
+        x:Class="TrophyManager.MainWindow"
         Title="PS5 Trophy Manager" Width="1280" Height="800" MinWidth="980" MinHeight="600"
         Background="#1E1E1E" Icon="/trophy.ico">
     <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="14">

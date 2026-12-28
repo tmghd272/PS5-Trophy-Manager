@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Avalonia.Interactivity;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 public partial class MainWindow
 {

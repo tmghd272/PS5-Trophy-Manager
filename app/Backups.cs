@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using static PS5Upload.PS5Protocol;
+using static TrophyManager.PS5Protocol;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // Every backup in one place: the zips on this PC and the ones stored on the console.
 public partial class MainWindow
@@ -71,6 +71,7 @@ public partial class MainWindow
                 var known = _sets.FirstOrDefault(s => s.NpCommunicationId == p[0] && s.UserId == p[1]);
                 var game = known?.GameName ?? (p[5].Length > 0 ? p[5] : p[0]);
                 var when = p[3] == "original" ? "Original"
+                    : p[3] == "auto" ? "Automatic"
                     : DateTime.TryParseExact(p[3], "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var t) ? t.ToString("g") : p[3];
                 list.Add(new Saved(game, p[0], p[1], p[2], p[4] == "1", when, null, p[3]));
             }
@@ -101,6 +102,7 @@ public partial class MainWindow
         var restore = new Button { Content = "Restore", IsEnabled = false };
         var copy = new Button { Content = "Copy to PC", IsEnabled = false };
         var delete = new Button { Content = "Delete", IsEnabled = false };
+        var send = new Button { Content = "Copy to console", IsEnabled = false };
         void Update()
         {
             var picked = Picked();
@@ -108,6 +110,7 @@ public partial class MainWindow
             all.Content = picks.Count > 0 && picked.Count == picks.Count ? "Select none" : "Select all";
             restore.IsEnabled = delete.IsEnabled = picked.Count > 0;
             copy.IsEnabled = picked.Any(b => b.Console != null);
+            send.IsEnabled = _ps5.IsConnected && picked.Any(b => b.Zip != null);
         }
         all.Click += (_, _) =>
         {
@@ -117,8 +120,9 @@ public partial class MainWindow
         };
         restore.Click += (_, _) => { var l = Picked(); dialog.Close(new BackupAction(() => RestoreManyAsync(l), true)); };
         copy.Click += (_, _) => { var l = Picked().Where(b => b.Console != null).ToList(); dialog.Close(new BackupAction(() => CopyManyAsync(l), true)); };
+        send.Click += (_, _) => { var l = Picked().Where(b => b.Zip != null).ToList(); dialog.Close(new BackupAction(() => SendManyAsync(l), true)); };
         delete.Click += (_, _) => { var l = Picked(); dialog.Close(new BackupAction(() => DeleteManyAsync(l), l.Any(b => b.Console != null))); };
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Avalonia.Thickness(16, 12), Children = { all, restore, copy, delete, count } };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Avalonia.Thickness(16, 12), Children = { all, restore, copy, send, delete, count } };
         DockPanel.SetDock(bar, Dock.Top);
         dialog.Content = new DockPanel { Children = { bar, new ScrollViewer { Content = rows } } };
         // One card per game and profile, one line per backup.
@@ -157,6 +161,7 @@ public partial class MainWindow
                     var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                     actions.Children.Add(Act("Restore", () => RestoreSavedAsync(b), true));
                     if (b.Console != null) actions.Children.Add(Act("Copy to PC", () => CopyToPcAsync(b), true));
+                    if (b.Zip != null && _ps5.IsConnected) actions.Children.Add(Act("Copy to console", () => SendToConsoleAsync(b), true));
                     actions.Children.Add(Act("Delete", () => DeleteSavedAsync(b), b.Console != null));
                     DockPanel.SetDock(actions, Dock.Right);
                     card.Children.Add(new DockPanel { Children = { actions, box } });
@@ -249,6 +254,31 @@ public partial class MainWindow
             Log($"Saved {zip}");
         }
         finally { temp.Delete(true); }
+    }
+
+    private async Task SendManyAsync(List<Saved> list)
+    {
+        foreach (var b in list) await SendToConsoleAsync(b);
+    }
+
+    // A PC backup becomes a dated backup on the console; nothing is restored.
+    private async Task SendToConsoleAsync(Saved b)
+    {
+        using var zip = ZipFile.OpenRead(b.Zip!);
+        var files = StateFiles(b.Npwr, b.Ps4).Append("tracker.db").Where(rel => zip.GetEntry(rel) != null).ToList();
+        if (files.All(rel => rel == "tracker.db")) throw new IOException("That backup has no trophy files");
+        // the profile it came from, else one on this console that has the game
+        var user = (_sets.FirstOrDefault(s => s.NpCommunicationId == b.Npwr && s.UserId == b.User)
+                    ?? _sets.FirstOrDefault(s => s.NpCommunicationId == b.Npwr))?.UserId ?? b.User;
+        var ids = $"?n={b.Npwr}&u={user}&p={(b.Ps4 ? 4 : 5)}&b={File.GetLastWriteTime(b.Zip!):yyyyMMdd-HHmmss}";
+        await WebAsync("/put" + ids + "&f=clear");
+        foreach (var rel in files)
+        {
+            using var data = new MemoryStream();
+            using (var source = zip.GetEntry(rel)!.Open()) await source.CopyToAsync(data);
+            await WebAsync("/put" + ids + "&f=" + rel.Replace('/', '_'), data.ToArray());
+        }
+        Log($"Copied to the console: {b.Game}, {b.When}");
     }
 
     private async Task DeleteSavedAsync(Saved b, bool asked = false)

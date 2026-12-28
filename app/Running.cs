@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 // Unlocking only works on the game that is running, so the buttons follow it.
 public partial class MainWindow

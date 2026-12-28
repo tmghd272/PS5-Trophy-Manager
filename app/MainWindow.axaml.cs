@@ -9,7 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 
-namespace PS5Upload;
+namespace TrophyManager;
 
 public partial class MainWindow : Window
 {
@@ -73,7 +73,7 @@ public partial class MainWindow : Window
         _busy = true;
         try { await action(); }
         catch (Exception ex) { Log($"Error: {ex.Message}"); }
-        finally { _busy = false; ShowConnection(); }
+        finally { _busy = false; ShowConnection(); ApplyRunning(); }   // buttons follow what changed
     }
 
     private void ShowConnection()

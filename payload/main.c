@@ -153,7 +153,7 @@ static pthread_mutex_t g_extendedinfo_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // ============================================================================
 // Crash-surviving trace: every mount/dispatch stage is emitted as a raw UDP
-// broadcast datagram (port 9871) AND appended to /data/ps5_suite_trace.log
+// broadcast datagram (port 9871) AND appended to /data/trophy_manager/logs/trace.log
 // via write() — no malloc, no stdio, no locks. Async-signal-safe: even if the
 // process wedges in kernel IPC or dies mid-malloc, the last emitted line
 // pinpoints where it happened.
@@ -790,7 +790,6 @@ void release_file_mutex(const char *path) {
 // payload loader (elfldr raw-socket protocol — identical to what the PC
 // client does during deploy). The spawned instance sweeps every stale
 // "payload*" process and binds the port — no explicit handoff needed.
-#define SUITE_VERSION      "8.0.0"
 #define UPDATE_MARKER      "/data/trophy_manager/state/update/update.marker"
 // Trophy viewer (NpTrophy V2) — read-only for now: lists every registered
 // trophy set and ships the raw tropconf/tropmeta JSON + TRPTITLE.DAT so the
@@ -888,10 +887,9 @@ void send_notification(const char *msg) {
 
 // Notification icons resolve under /user/data — the notification daemon
 // cannot read /data (proven working path from the JB notification archive).
-#define SUITE_ICON_DIR  "/user/data/notifi"
 // NOTE: the notification daemon caches icons by URL — bump the filename when
 // the icon changes or the old image keeps showing from cache.
-#define SUITE_ICON_PATH "/user/data/notifi/ps5suite_logo.png"
+#define TM_ICON_PATH "/user/data/trophy_manager/icon.png"  // same folder as /data/trophy_manager
 #define SCE_NOTIF_SYSTEM_USER 0xFE
 
 static int (*g_sceNotificationSend)(int, int, const char*);
@@ -926,11 +924,10 @@ static void resolve_sce_notif(void) {
     }
 }
 
-// Drop the embedded suite icon to /data so the notification service can
+// Drop the embedded icon so the notification service can
 // reach it by file URL (rewritten each boot — it's ~700 bytes).
-static void install_suite_icon(void) {
-    mkdir(SUITE_ICON_DIR, 0755);
-    FILE *f = fopen(SUITE_ICON_PATH, "wb");
+static void install_icon(void) {
+    FILE *f = fopen(TM_ICON_PATH, "wb");
     if (f) { fwrite(g_trophy_icon_png, 1, g_trophy_icon_png_len, f); fclose(f); }
 }
 
@@ -1026,7 +1023,7 @@ void send_notification_pretty(const char *body, const char *sub) {
         "},"
         "\"createdDateTime\":\"%s\","
         "\"localNotificationId\":\"%ld\"}",
-        SUITE_ICON_PATH, body, sub, SUITE_ICON_PATH, body, ts, (long)now);
+        TM_ICON_PATH, body, sub, TM_ICON_PATH, body, ts, (long)now);
     if (g_sceNotificationSend(SCE_NOTIF_SYSTEM_USER, 1, json) != 0) {
         snprintf(fallback, sizeof(fallback), "%s\n%s", body, sub);
         send_notification(fallback);
@@ -1637,7 +1634,7 @@ void handle_download_file(client_session_t *session, const char *path) {
 // dep under every loader — hard-linking it would kill the ELF under
 // restrictive loaders.
 // ============================================================================
-#define SAVE_MNT        "/data/save_mnt"
+#define SAVE_MNT        "/data/trophy_manager/state/mnt"
 #define SAVE_LOCAL_DIR  "/data/trophy_manager/save_files"
 #define PFS_DECRYPT_KEK 0xc0845302
 #define SAVE_KEYBUF_LEN 0x200
@@ -3615,21 +3612,12 @@ static int t2_query_unlocked(rpc_sess_t *s, pid_t pid, intptr_t f_tti,
 }
 
 // ---------------------------------------------------------------------------
-// Trophy backup / restore. Before the first unlock or reset of a set, the
-// per-user trophy files are copied to TROPHY_BAK_ROOT/<npwr>/<uid>/. Restore
-// puts them back exactly (a file absent at backup time is removed again).
+// Before the first unlock or reset of a set, each profile's state is saved as
+// the "auto" backup, next to its other backups (see webpanel.h).
 // ---------------------------------------------------------------------------
 #ifndef TROPHY_HOME_ROOT
 #define TROPHY_HOME_ROOT "/user/home"
-#define TROPHY_BAK_ROOT  "/data/trophy_manager/auto_backups"
 #endif
-#define TROPHY_NFILES 3
-static const char *const trophy_files[TROPHY_NFILES][2] = {
-    { "np_uds/nobackup/stats/%s/stats.dat",      "stats.dat" },
-    { "np_uds/nobackup/data/%s/events.dat",      "events.dat" },
-    { "trophy2/nobackup/data/%s/TRPTITLE.DAT",   "TRPTITLE.DAT" },
-};
-
 // NPWRxxxxx_xx only — the id comes off the network and is used in paths.
 static int trophy_npwr_ok(const char *n) {
     if (strncmp(n, "NPWR", 4)) return 0;
@@ -3638,13 +3626,6 @@ static int trophy_npwr_ok(const char *n) {
     for (size_t i = 4; i < l; i++)
         if (!((n[i] >= '0' && n[i] <= '9') || n[i] == '_')) return 0;
     return 1;
-}
-
-static void trophy_src_path(char *out, size_t sz, const char *uid,
-                            const char *npwr, int i) {
-    char rel[128];
-    snprintf(rel, sizeof(rel), trophy_files[i][0], npwr);
-    snprintf(out, sz, "%s/%s/%s", TROPHY_HOME_ROOT, uid, rel);
 }
 
 // Copy via tmp + rename, keeping owner and mode. 0 = ok.
@@ -3672,85 +3653,23 @@ static int trophy_copy(const char *src, const char *dst) {
     return ok ? 0 : -1;
 }
 
-static void trophy_bak_remove(const char *dir) {
-    char p[PATH_MAX];
-    for (int i = 0; i < TROPHY_NFILES; i++) {
-        snprintf(p, sizeof(p), "%s/%s", dir, trophy_files[i][1]);
-        unlink(p);
-    }
-    rmdir(dir);
-}
+static int tm_save_auto(const char *npwr, const char *uid);   // webpanel.h
 
 // Keeps an existing backup (the oldest state). Returns 0 ok, -1 failed.
 static int trophy_backup(const char *npwr) {
     if (!trophy_npwr_ok(npwr)) return -1;
     DIR *home = opendir(TROPHY_HOME_ROOT);
     if (!home) return -1;
-    char set_dir[PATH_MAX];
-    mkdir(TROPHY_BAK_ROOT, 0700);
-    snprintf(set_dir, sizeof(set_dir), "%s/%s", TROPHY_BAK_ROOT, npwr);
-    mkdir(set_dir, 0700);
     int failed = 0, covered = 0;
     struct dirent *e;
     while ((e = readdir(home))) {
-        if (e->d_name[0] == '.') continue;
-        char src[PATH_MAX], dst[PATH_MAX], done[PATH_MAX], part[PATH_MAX];
-        struct stat st;
-        int have = 0;
-        for (int i = 0; i < TROPHY_NFILES; i++) {
-            trophy_src_path(src, sizeof(src), e->d_name, npwr, i);
-            if (stat(src, &st) == 0) have = 1;
-        }
-        if (!have) continue;
-        snprintf(done, sizeof(done), "%s/%s", set_dir, e->d_name);
-        if (stat(done, &st) == 0) { covered++; continue; }
-        // Build in a ".part" folder so a half-made backup is never restored.
-        snprintf(part, sizeof(part), "%s/.%s.part", set_dir, e->d_name);
-        trophy_bak_remove(part);
-        if (mkdir(part, 0700) != 0) { failed = 1; continue; }
-        int ok = 1;
-        for (int i = 0; i < TROPHY_NFILES; i++) {
-            trophy_src_path(src, sizeof(src), e->d_name, npwr, i);
-            if (stat(src, &st) != 0) continue;
-            snprintf(dst, sizeof(dst), "%s/%s", part, trophy_files[i][1]);
-            if (trophy_copy(src, dst) != 0) ok = 0;
-        }
-        if (ok && rename(part, done) == 0) covered++;
-        else { trophy_bak_remove(part); failed = 1; }
+        if (e->d_name[0] == '.' || strlen(e->d_name) != 8) continue;
+        int r = tm_save_auto(npwr, e->d_name);
+        if (r < 0) failed = 1;
+        else if (r > 0) covered++;
     }
     closedir(home);
     return (failed || !covered) ? -1 : 0;
-}
-
-// Returns users restored, 0 if there is no backup, -1 if any file failed
-// (the backup is kept so restore can be retried).
-static int trophy_restore(const char *npwr) {
-    if (!trophy_npwr_ok(npwr)) return 0;
-    char set_dir[PATH_MAX];
-    snprintf(set_dir, sizeof(set_dir), "%s/%s", TROPHY_BAK_ROOT, npwr);
-    DIR *d = opendir(set_dir);
-    if (!d) return 0;
-    int users = 0, failed = 0;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
-        char dir[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
-        snprintf(dir, sizeof(dir), "%s/%s", set_dir, e->d_name);
-        int ok = 1;
-        for (int i = 0; i < TROPHY_NFILES; i++) {
-            struct stat st;
-            snprintf(src, sizeof(src), "%s/%s", dir, trophy_files[i][1]);
-            trophy_src_path(dst, sizeof(dst), e->d_name, npwr, i);
-            if (stat(src, &st) == 0) { if (trophy_copy(src, dst) != 0) ok = 0; }
-            else if (unlink(dst) != 0 && errno != ENOENT) ok = 0;
-        }
-        if (ok) { trophy_bak_remove(dir); users++; }
-        else failed = 1;
-    }
-    closedir(d);
-    if (failed) return -1;
-    rmdir(set_dir);
-    return users;
 }
 
 // One UDS session in the game process → per-trophy events. want_all posts
@@ -4036,7 +3955,7 @@ static void uds_trophy_unlock(client_session_t *session, int want_all, int want_
     uint8_t layer[260];
     memset(layer, 0, sizeof(layer));
     int nreq = 0;
-    // Open OUR OWN activity on the game's ctx (unique id "ps5suite") so the
+    // Open OUR OWN activity on the game's ctx (unique id "trophymg") so the
     // custom stat events (COUNT-*) are counted by the extraction: stat-based
     // trophies need their events inside an activity, otherwise the daemon
     // drops them at commit (the 41/49 wall — the 8 COUNT ones never persist).
@@ -4054,7 +3973,7 @@ static void uds_trophy_unlock(client_session_t *session, int want_all, int want_
         if (!apobj) apobj = aev;
         if (aev && !s.dead) {
             intptr_t vid = s.scratch + 0x1f8;
-            rpc_write(pid, vid, "ps5suite", 9);
+            rpc_write(pid, vid, "trophymg", 9);
             rpc_call(&s, f_ss, (long)apobj, st_aid, vid, 0, 0, 0);
             int aopt = -1;
             uds_post_try(&s, f_post, game_ctx, game_hnd, (long)aev, &aopt);
@@ -4219,7 +4138,7 @@ static void uds_trophy_unlock(client_session_t *session, int want_all, int want_
         }
     }
     free(work);
-    // Close OUR activity (same unique id "ps5suite") — commits the stat
+    // Close OUR activity (same unique id "trophymg") — commits the stat
     // extraction pass for the COUNT events posted inside it. The game's own
     // activity is untouched (different id), so its session stays healthy.
     if (f_ss > 0 && game_ctx > 0 && game_hnd > 0 && !s.dead) {
@@ -4233,7 +4152,7 @@ static void uds_trophy_unlock(client_session_t *session, int want_all, int want_
         if (aev && !s.dead) {
             intptr_t vid = s.scratch + 0x1f8;
             rpc_write(pid, st_aid, "activityId", 11);
-            rpc_write(pid, vid, "ps5suite", 9);
+            rpc_write(pid, vid, "trophymg", 9);
             rpc_call(&s, f_ss, (long)apobj, st_aid, vid, 0, 0, 0);
             intptr_t v_out = s.scratch + 0x200, k_out = s.scratch + 0x208;
             rpc_write(pid, k_out, "outcome", 8);
@@ -5451,16 +5370,6 @@ void handle_trophy_unlock(client_session_t *session, const char *arg) {
             send_error(session->sock, "that list belongs to another profile; switch to it on the PS5");
             return;
         }
-    }
-    if (!strncmp(p, "restore:", 8)) {
-        if (trophy_game_running()) { send_error(session->sock, "close the running game first"); return; }
-        int n = trophy_restore(p + 8);
-        if (n == 0) { send_error(session->sock, "no backup for this game"); return; }
-        if (n < 0) { send_error(session->sock, "restore incomplete — backup kept, try again"); return; }
-        int len = snprintf(resp, sizeof(resp),
-            "Trophies restored from backup (%d profile(s)). Reboot the console if the list has not changed.", n);
-        send_response(session->sock, RESP_DATA, resp, (uint32_t)len);
-        return;
     }
     if (!strncmp(p, "reset:", 6)) {
         if (trophy_game_running()) { send_error(session->sock, "close the running game first"); return; }
@@ -7934,7 +7843,7 @@ static void *webui_tile_wrapper(void *arg) {
 static struct { char msg[128]; char sub[96]; } g_startup_notif;
 static void *startup_notif_thread(void *arg) {
     (void)arg;
-    install_suite_icon();
+    install_icon();
     send_notification_pretty(g_startup_notif.msg, g_startup_notif.sub);
     return NULL;
 }
@@ -8310,8 +8219,8 @@ static void payload_restore_privileges(void) {
     g_elevated = 0;
 }
 
-// UDP auto-discovery responder. The client broadcasts "PS5SUITE_DISCOVER" to
-// the subnet broadcast address; we answer "PS5SUITE|<bound_port>|v7.0.0" from
+// UDP auto-discovery responder. The client broadcasts "TROPHYMGR_DISCOVER" to
+// the subnet broadcast address; we answer "TROPHYMGR|<bound_port>" from
 // our real IP so the client can connect without typing an address.
 // The discovery responder binds its UDP socket to the SAME port number as our
 // TCP listener (g_bound_port). UDP and TCP port spaces are independent, and
@@ -8352,9 +8261,9 @@ static void *discovery_thread(void *arg) {
         ssize_t n = recvfrom(sock, buf, sizeof(buf) - 1, 0, (struct sockaddr*)&from, &fl);
         if (n < 0) { if (errno != EINTR && errno != EAGAIN) { close(sock); sock = -1; sleep(1); } continue; }
         buf[n] = 0;
-        if (strncmp(buf, "PS5SUITE_DISCOVER", 17) != 0) continue;
+        if (strncmp(buf, "TROPHYMGR_DISCOVER", 18) != 0) continue;
         char resp[96];
-        int rl = snprintf(resp, sizeof(resp), "PS5SUITE|%d|v" SUITE_VERSION, g_bound_port);
+        int rl = snprintf(resp, sizeof(resp), "TROPHYMGR|%d", g_bound_port);
         sendto(sock, resp, rl, 0, (struct sockaddr*)&from, fl);
     }
     return NULL;
@@ -8368,6 +8277,9 @@ static void tm_tidy_data(void) {
         snprintf(p, sizeof(p), "/data/trophy_manager%s", dirs[i]);
         mkdir(p, 0755);
     }
+    unlink("/user/data/notifi/ps5suite_logo.png");
+    unlink("/data/ps5_suite_trace.log");
+    rmdir("/data/save_mnt");     // only removes it when empty
 }
 
 int main() {
@@ -8539,8 +8451,8 @@ bound_ok:
     }
     if (blog) { fputs("main: LISTENING ok\n", blog); fclose(blog); }
 
-    // UDP discovery responder — client broadcasts "PS5SUITE_DISCOVER" and we
-    // reply "PS5SUITE|<bound_port>" so it learns IP+port automatically.
+    // UDP discovery responder — client broadcasts "TROPHYMGR_DISCOVER" and we
+    // reply "TROPHYMGR|<bound_port>" so it learns IP+port automatically.
     {
         pthread_t dt;
         pthread_attr_t dat;
