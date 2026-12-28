@@ -4849,6 +4849,12 @@ static int64_t trpm_row_date(int tid, int write, uint64_t value) {
             uint8_t be[8];
             for (int i = 0; i < 8; i++) be[i] = (uint8_t)(value >> (56 - 8 * i));
             if (fseek(f, (long)(o + 32), SEEK_SET) || fwrite(be, 1, 8, f) != 8) ts = -1;
+            uint8_t second[8];
+            uint64_t copy = 0;
+            if (!fseek(f, (long)(o + 48), SEEK_SET) && fread(second, 1, 8, f) == 8)
+                for (int i = 0; i < 8; i++) copy = copy << 8 | second[i];
+            if (ts > 0 && copy == (uint64_t)ts &&
+                (fseek(f, (long)(o + 48), SEEK_SET) || fwrite(be, 1, 8, f) != 8)) ts = -1;
         }
         break;
     }
@@ -5086,21 +5092,43 @@ static void trp_write_date5(client_session_t *session, const char *arg, uint64_t
         memcpy(data + b * 0x400, blk, 0x400);
     }
     static const uint8_t sig[8] = { 0, 0, 8, 0, 0, 0, 0, 0x50 };
+    uint64_t old_latest = 0, new_latest = 0;       // newest unlock before and after
     for (size_t o = 0; o + 0x60 <= blocks * 0x400; o += 16) {
         if (memcmp(data + o, sig, 8) || !(trp_u32be(data + o + 20) & 1)) continue;
         int at = -1;
         for (int i = 0; i < n; i++) if (trp_u32be(data + o + 16) == (uint32_t)ids[i]) { at = i; break; }
         uint64_t old = 0;
-        for (int i = 0; i < 8; i++) old |= data[o + 32 + i];
+        for (int i = 0; i < 8; i++) old = old << 8 | data[o + 32 + i];
+        uint64_t now = at < 0 ? old : base ? base + (uint64_t)at * step : 0;
+        if (old > old_latest) old_latest = old;
+        if (now > new_latest) new_latest = now;
         if (at < 0 || (!base && !old)) continue;
         uint64_t ts = base ? base + (uint64_t)at * step : 0;
         for (int i = 0; i < 8; i++) {
-            size_t x = o + 32 + i;
-            raw[0x40 + x / 0x400 * 0x420 + x % 0x400] = (uint8_t)(ts >> (56 - 8 * i));
+            size_t x = o + 32 + i, y = o + 48 + i;
+            uint8_t b = (uint8_t)(ts >> (56 - 8 * i));
+            raw[0x40 + x / 0x400 * 0x420 + x % 0x400] = b;
+            raw[0x40 + y / 0x400 * 0x420 + y % 0x400] = b;
         }
         done++;
     }
     if (!done) { send_error(session->sock, base ? "nothing there is unlocked" : "nothing there has a date to remove"); return; }
+    // records outside the trophy rows that hold the "latest unlock" time
+    for (size_t o = 0; base && old_latest && o + 8 <= blocks * 0x400; o += 8) {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; i++) v = v << 8 | data[o + i];
+        if (v != old_latest) continue;
+        int in_row = 0;
+        for (size_t r = o - o % 16; !in_row; r -= 16) {
+            if (o - r >= 0x70) break;
+            in_row = r + 24 <= blocks * 0x400 && !memcmp(data + r, sig, 8) && (trp_u32be(data + r + 20) & 1);
+            if (!r) break;
+        }
+        for (int i = 0; !in_row && i < 8; i++) {
+            size_t x = o + i;
+            raw[0x40 + x / 0x400 * 0x420 + x % 0x400] = (uint8_t)(new_latest >> (56 - 8 * i));
+        }
+    }
     for (size_t b = 0; b < blocks; b++) {
         uint8_t *blk = raw + 0x40 + b * 0x420;
         tm_sha256(blk, 0x400, blk + 0x400);
