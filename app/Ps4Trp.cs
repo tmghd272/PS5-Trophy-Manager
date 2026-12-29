@@ -60,10 +60,12 @@ public static class Ps4Trp
             int to = text.LastIndexOf("</trophyconf>", StringComparison.Ordinal);
             if (from < 0 || to < from) throw new InvalidDataException("Could not read the names. Check the trophy key.");
             var root = XElement.Parse(text[from..(to + "</trophyconf>".Length)]);
+            var groups = root.Elements("group").ToDictionary(g => (string?)g.Attribute("id") ?? "", g => (string?)g.Element("name") ?? "");
             return root.Elements("trophy").Select(t => new Info(
                 (int)t.Attribute("id")!, (string?)t.Element("name") ?? "", (string?)t.Element("detail") ?? "",
                 (string?)t.Attribute("ttype") ?? "", (string?)t.Attribute("hidden") == "yes",
-                (string?)t.Attribute("gid") ?? "default")).ToList();
+                t.Attribute("gid")?.Value is { } gid
+                    ? groups.GetValueOrDefault(gid) is { Length: > 0 } title ? title : gid : "default")).ToList();
         }
         return null;
     }

@@ -6,7 +6,10 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Microsoft.Data.Sqlite;
@@ -44,60 +47,30 @@ public partial class MainWindow
     }
 
     // Changes one game's row and leaves every other game as it is.
-    private async Task EditTrackerAsync(PS5TrophySet set, string? backupDb)
+    // The payload changes the database in place; swapping the whole file under
+    // the console makes its system software fail.
+    private async Task EditTrackerAsync(PS5TrophySet set, string backupDb)
     {
-        var temp = Directory.CreateTempSubdirectory("trophy");
-        try
-        {
-            var local = Path.Combine(temp.FullName, "tracker.db");
-            if (!await DownloadTrackerAsync(set.UserId, local)) return;
-            using (var db = new SqliteConnection($"Data Source={local};Pooling=False"))
-            {
-                db.Open();
-                using var cmd = db.CreateCommand();
-                cmd.Parameters.AddWithValue("$id", TrackerKey(set.NpCommunicationId, _ps4.Contains(set)));
-                if (backupDb != null)
-                {
-                    cmd.Parameters.AddWithValue("$bak", backupDb);
-                    cmd.CommandText = "ATTACH DATABASE $bak AS bak; INSERT OR REPLACE INTO title_records SELECT * FROM bak.title_records WHERE titleid = $id";
-                }
-                else
-                    cmd.CommandText = "UPDATE title_records SET unlocked_platinum_num = 0, unlocked_gold_num = 0, unlocked_silver_num = 0, unlocked_bronze_num = 0, progress = 0 WHERE titleid = $id";
-                cmd.ExecuteNonQuery();
-            }
-            if (!await _ps5.UploadFileAsync(local, $"/user/home/{set.UserId}/{TrackerDb}"))
-                throw new IOException($"Could not write the console's trophy database. {_ps5.LastError}");
-        }
-        finally { temp.Delete(true); }
+        var ids = $"?n={set.NpCommunicationId}&u={set.UserId}&p={(_ps4.Contains(set) ? 4 : 5)}&b=import";
+        await WebAsync("/put" + ids + "&f=tracker.db", await File.ReadAllBytesAsync(backupDb));
+        await WebAsync("/row" + ids, Array.Empty<byte>());
     }
 
     // Sets one game's earned counts and percentage (platinum is not part of the percentage).
-    private async Task WriteCountsAsync(PS5TrophySet set, int platinum, int gold, int silver, int bronze)
+    private async Task WriteCountsAsync(PS5TrophySet set, int platinum, int gold, int silver, int bronze) =>
+        await WebAsync($"/count?n={set.NpCommunicationId}&u={set.UserId}&p={(_ps4.Contains(set) ? 4 : 5)}&c={platinum},{gold},{silver},{bronze}",
+            Array.Empty<byte>());
+
+    private async void FixCount_Click(object? sender, RoutedEventArgs e) => await Run(async () =>
     {
-        var temp = Directory.CreateTempSubdirectory("trophy");
-        try
-        {
-            var local = Path.Combine(temp.FullName, "tracker.db");
-            if (!await DownloadTrackerAsync(set.UserId, local)) throw new IOException("Console trophy database not found");
-            using (var db = new SqliteConnection($"Data Source={local};Pooling=False"))
-            {
-                db.Open();
-                using var cmd = db.CreateCommand();
-                cmd.CommandText = "UPDATE title_records SET unlocked_platinum_num = $p, unlocked_gold_num = $g, unlocked_silver_num = $s, unlocked_bronze_num = $b, " +
-                    "progress = IFNULL((SELECT (90 * $g + 30 * $s + 15 * $b) * 100 / NULLIF(90 * gold_num + 30 * silver_num + 15 * bronze_num, 0) " +
-                    "FROM titles WHERE titles.titleid = $id), 0) WHERE titleid = $id";
-                cmd.Parameters.AddWithValue("$id", TrackerKey(set.NpCommunicationId, _ps4.Contains(set)));
-                cmd.Parameters.AddWithValue("$p", platinum);
-                cmd.Parameters.AddWithValue("$g", gold);
-                cmd.Parameters.AddWithValue("$s", silver);
-                cmd.Parameters.AddWithValue("$b", bronze);
-                if (cmd.ExecuteNonQuery() == 0) throw new IOException("No record for this game");
-            }
-            if (!await _ps5.UploadFileAsync(local, $"/user/home/{set.UserId}/{TrackerDb}"))
-                throw new IOException($"Could not write the console's trophy database. {_ps5.LastError}");
-        }
-        finally { temp.Delete(true); }
-    }
+        if (Selected() is not { } set) return;
+        int Count(string grade) => set.Trophies.Count(t => t.IsUnlocked && t.Grade == grade);
+        int p = Count("P"), g = Count("G"), s = Count("S"), b = Count("B");
+        if (!await ConfirmAsync($"Set the console count for {set.GameName} to {p + g + s + b}/{set.Trophies.Count}?")) return;
+        await WriteCountsAsync(set, p, g, s, b);
+        Log("Count fixed. Restart the console to see it there.");
+        await LoadSetsAsync();
+    });
 
     private PS5TrophySet? Selected()
     {
@@ -291,6 +264,7 @@ public partial class MainWindow
             }
         }
         finally { temp.Delete(true); }
+        await WebAsync($"/conf?n={set.NpCommunicationId}&p={(ps4 ? 4 : 5)}", Array.Empty<byte>());
         Log(ps4 ? "Trophies restored. Open the game to load them." : "Trophies restored. Reopen the game; restart the console only if it still shows the old trophies.");
         await LoadSetsAsync();
     }
@@ -371,7 +345,7 @@ public partial class MainWindow
     // account id of a profile, read from any of its PS5 trophy files
     private string AccountId(string uid) =>
         _sets.FirstOrDefault(s => s.UserId == uid && !s.IsPs4 && s.TrpTitleData.Length >= 0x20C) is { } s
-            ? Convert.ToHexString(s.TrpTitleData, 0x200, 8).ToLowerInvariant() : uid;
+            ? Convert.ToHexString(s.TrpTitleData, 0x200, 8).ToLowerInvariant() : _accounts.GetValueOrDefault(uid, uid);
 
     // PS5 trophy files name their owner; PS4 images are sealed, so the account noted at export is used.
     private static string? BackupAccount(ZipArchive zip, Manifest m)
@@ -385,6 +359,9 @@ public partial class MainWindow
         }
         return m.Account?.Length == 16 ? m.Account : null;
     }
+
+    // account ids of profiles with no PS5 trophy file, from the payload
+    private Dictionary<string, string> _accounts = new();
 
     // "name (account id)", as shown in the profile list
     private string ProfileLabel(string uid)
@@ -415,18 +392,25 @@ public partial class MainWindow
     private async void Reset_Click(object? sender, RoutedEventArgs e) => await Run(async () =>
     {
         if (Selected() is not { } set) return;
-        // PS4 sets are locked by the system itself; their files are never deleted.
-        if (_ps4.Contains(set)) { await Ps4LockAsync(set, null, "all trophies"); return; }
         if (!await ConfirmAsync($"Reset {set.GameName} to 0% for this profile? A running game is closed.")) return;
         if (!await CloseGamesAsync()) return;
-        await KeepOriginalAsync(set);
-        foreach (var rel in StateFiles(set.NpCommunicationId, _ps4.Contains(set)))
+        // damaged files can not always be copied; that must not block the reset
+        try { await KeepOriginalAsync(set); }
+        catch (Exception ex) { Log($"No copy kept on this PC: {ex.Message}"); }
+        // the payload deletes the files, the console's entry and the definitions
+        bool ps4 = _ps4.Contains(set);
+        var reset = $"/reset?n={set.NpCommunicationId}&u={set.UserId}&p={(ps4 ? 4 : 5)}";
+        try { await WebAsync(reset, Array.Empty<byte>()); }
+        catch (IOException ex) when (ex.Message.StartsWith("could not keep"))
         {
-            var remote = $"/user/home/{set.UserId}/{rel}";
-            if (await ExistsAsync(remote) && !await _ps5.DeleteFileAsync(remote))
-                throw new IOException($"Could not delete {remote}");
+            if (!await ConfirmAsync($"The trophy files of {set.GameName} could not be backed up, they may be damaged. Reset anyway? This cannot be undone.")) return;
+            await WebAsync(reset + "&x=1", Array.Empty<byte>());
         }
-        await EditTrackerAsync(set, null);
+        if (ps4)
+        {
+            _live.Remove(LiveKey(set));
+            if (File.Exists(CachePath(set))) File.Delete(CachePath(set));
+        }
         Log("Reset done. Reopen the game; restart the console only if it still shows the old trophies.");
         await LoadSetsAsync();
     });
@@ -447,23 +431,110 @@ public partial class MainWindow
     private void ShowPicked()
     {
         if (SetList.SelectedItem is not PS5TrophySet set) { PickBar.IsVisible = false; return; }
-        PickBar.IsVisible = set.Trophies.Count > 0;
+        PickBar.IsVisible = set.Trophies.Any(t => t.Grade.Length > 0);   // not until the names are read
         int count = set.Trophies.Count(t => t.Picked);
         bool running = _running.Contains(set.NpCommunicationId), ps4 = _ps4.Contains(set);
         PickAllButton.Content = Matching(set.Trophies) is { Count: > 0 } list && list.All(t => t.Picked) ? "Clear selection" : "Select all";
         PickCount.Text = $"{count} selected";
-        PickUnlockButton.IsVisible = PickLockButton.IsVisible = PickDateButton.IsVisible = PickSetDateButton.IsVisible = count > 0;
+        PickUnlockButton.IsVisible = PickLockButton.IsVisible = PickDateButton.IsVisible = PickSetDateButton.IsVisible = PickScrambleButton.IsVisible = count > 0;
         PickUnlockButton.IsEnabled = running;
         PickLockButton.IsEnabled = !ps4 || running;     // PS5 locking closes the game itself
     }
 
     private void Pick_Click(object? sender, RoutedEventArgs e) => ShowPicked();
 
+    // A click anywhere on the row ticks it; the buttons and the box keep their own action.
+    private void Row_Released(object? sender, PointerReleasedEventArgs e)
+    {
+        if (e.InitialPressMouseButton != MouseButton.Left || sender is not Control { DataContext: PS5Trophy t } row) return;
+        // dragged off the row before letting go
+        if (!new Rect(row.Bounds.Size).Contains(e.GetPosition(row))) return;
+        for (var v = e.Source as Visual; v != null && v != sender; v = v.GetVisualParent())
+            if (v is Button or CheckBox) return;
+        t.Picked = !t.Picked;
+        ShowPicked();
+    }
+
+    // Redraws the open game's trophies without jumping back to the top.
+    private void Reshow(PS5TrophySet set)
+    {
+        ShowSections(set);
+        var scroll = TrophyList.FindDescendantOfType<ScrollViewer>();
+        var at = scroll?.Offset ?? default;
+        TrophyList.ItemsSource = null;
+        TrophyList.ItemsSource = Matching(set.Trophies);
+        if (scroll != null)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => scroll.Offset = at, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
     // The trophies the search box lets through. A covered trophy is not matched by its real name.
     private List<PS5Trophy>? Matching(IEnumerable<PS5Trophy>? trophies)
     {
         var text = TrophySearch.Text ?? "";
-        return trophies?.Where(t => t.Matches(text)).ToList();
+        var section = SectionBox.SelectedIndex > 0 ? (SectionBox.SelectedItem as SectionItem)?.Key : null;
+        var list = trophies?.Where(t => t.Matches(text) && (section == null || SectionName(t) == section));
+        // the same orders as the console's own trophy list, without rarity (that comes from PSN)
+        list = OrderBox?.SelectedIndex switch
+        {
+            1 => list?.OrderBy(t => t.StateKnown && t.IsUnlocked),
+            2 => list?.OrderByDescending(t => t.StateKnown && t.IsUnlocked ? t.UnlockedTime : null),
+            3 => list?.OrderBy(t => "PGSB".IndexOf(t.Grade, StringComparison.Ordinal)),
+            _ => list,
+        };
+        return list?.ToList();
+    }
+
+    // Base game and add-on sections; the picker only shows for games that have more than one.
+    private static string SectionName(PS5Trophy t) => string.IsNullOrEmpty(t.GroupId) || t.GroupId == "default" ? "Base"
+        : int.TryParse(t.GroupId, out int n) ? $"Section {n}" : t.GroupId;
+
+    private string _sections = "";
+    private bool _fillingSections;
+
+    private sealed record SectionItem(string Key, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private void ShowSections(PS5TrophySet? set)
+    {
+        var trophies = set?.Trophies.ToList() ?? new List<PS5Trophy>();
+        var list = trophies.Select(SectionName).Distinct().ToList();
+        foreach (var t in trophies)
+        {
+            var section = SectionName(t);
+            t.GroupDisplay = list.Count < 2 ? "" : section == "Base" ? set!.GameName : section;
+        }
+        var game = set == null ? "" : set.UserId + set.NpCommunicationId + "|";
+        // "name (earned/total)", or only the total while some states are unknown
+        string Label(string name, List<PS5Trophy> x) =>
+            x.All(t => t.StateKnown) ? $"{name} ({x.Count(t => t.IsUnlocked)}/{x.Count})" : $"{name} ({x.Count})";
+        var items = list.Select(k => new SectionItem(k, Label(k == "Base" ? set!.GameName : k,
+            trophies.Where(t => SectionName(t) == k).ToList()))).ToList();
+        items.Insert(0, new SectionItem("", Label("All sections", trophies)));
+        var key = game + string.Join("\n", items);
+        SectionBox.IsVisible = list.Count > 1;
+        if (key == _sections) return;
+        var was = game.Length > 0 && _sections.StartsWith(game) ? (SectionBox.SelectedItem as SectionItem)?.Key : null;
+        _sections = key;
+        _fillingSections = true;
+        SectionBox.ItemsSource = items;
+        SectionBox.SelectedItem = items.FirstOrDefault(i => i.Key == was) ?? items[0];
+        _fillingSections = false;
+    }
+
+    private void Section_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_fillingSections || SetList.SelectedItem is not PS5TrophySet set) return;
+        TrophyList.ItemsSource = Matching(set.Trophies);
+        ShowPicked();
+    }
+
+    private void Order_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (TrophyList == null || SetList?.SelectedItem is not PS5TrophySet set) return;
+        TrophyList.ItemsSource = Matching(set.Trophies);
+        ShowPicked();
     }
 
     private void TrophySearch_Changed(object? sender, TextChangedEventArgs e)
@@ -596,7 +667,7 @@ public partial class MainWindow
         if (todo.Count == 0) { Log("Nothing selected is unlocked"); return; }
         var what = todo.Count == 1 ? $"\"{todo[0].ShownName}\"" : $"{todo.Count} trophies";
         var start = todo[0].UnlockedTime ?? DateTime.Now;
-        var chosen = await AskDateAsync($"Set the unlock date of {what} in {set.GameName}. A running game is closed.", start, todo.Count > 1);
+        var chosen = await AskDateAsync($"Set the unlock date of {what} in {set.GameName}. A running game is closed.", start, todo.Count, await ConsoleClockAsync());
         if (chosen is not { } answer) return;
         var (when, gap) = answer;
         if (!await CloseGamesAsync()) return;
@@ -608,37 +679,56 @@ public partial class MainWindow
         if (!ok) return;
         // show the new dates without reading the list again (a PS4 read attaches to the system UI)
         for (int i = 0; i < todo.Count; i++) todo[i].UnlockedTime = when.AddMinutes((double)i * gap);
-        var shown = TrophyList.ItemsSource;
-        TrophyList.ItemsSource = null;
-        TrophyList.ItemsSource = shown;
+        RememberDates(set, todo);
+        Reshow(set);
     }
 
-    private async Task<(DateTime, int)?> AskDateAsync(string message, DateTime start, bool several)
+    // The console's clock: no unlock date may be later than it.
+    private async Task<DateTime> ConsoleClockAsync() => DateTimeOffset.FromUnixTimeSeconds(long.Parse(
+        System.Text.Encoding.ASCII.GetString(await WebAsync("/now", Array.Empty<byte>())), CultureInfo.InvariantCulture)).LocalDateTime;
+
+    private static string Ahead(DateTime clock) => "That is ahead of the console's clock (" + clock.ToString("MM/dd/yyyy, hh:mm:ss tt", CultureInfo.InvariantCulture) + ")";
+
+    // Date, time and AM / PM boxes, laid out like the web page's.
+    private static Func<DateTime?> DateFields(StackPanel panel, DateTime start)
     {
-        var date = new TextBox { Text = start.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture), PlaceholderText = "MM/DD/YYYY" };
-        var time = new TextBox { Text = start.ToString("hh:mm:ss", CultureInfo.InvariantCulture), PlaceholderText = "hh:mm:ss" };
+        var date = new TextBox { Text = start.ToString("MM/dd/yyyy", CultureInfo.InvariantCulture) };
+        var time = new TextBox { Text = start.ToString("hh:mm:ss", CultureInfo.InvariantCulture) };
         var ampm = new ComboBox { ItemsSource = new[] { "AM", "PM" }, SelectedIndex = start.Hour < 12 ? 0 : 1, MinWidth = 90 };
+        panel.Children.Add(new TextBlock { Text = "Date (MM/DD/YYYY)" });
+        panel.Children.Add(date);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 10, RowSpacing = 4 };
+        var label = new TextBlock { Text = "AM / PM" };
+        Grid.SetColumn(label, 1);
+        Grid.SetRow(time, 1);
+        Grid.SetRow(ampm, 1);
+        Grid.SetColumn(ampm, 1);
+        row.Children.Add(new TextBlock { Text = "Time (hh:mm:ss)" });
+        row.Children.Add(label);
+        row.Children.Add(time);
+        row.Children.Add(ampm);
+        panel.Children.Add(row);
+        return () => DateTime.TryParseExact($"{date.Text?.Trim()} {time.Text?.Trim()} {ampm.SelectedItem}", new[] { "M/d/yyyy h:mm:ss tt", "M/d/yyyy h:mm tt" },
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out var d) && d.Year is >= 2000 and <= 2090 ? d : null;
+    }
+
+    private async Task<(DateTime, int)?> AskDateAsync(string message, DateTime start, int count, DateTime clock)
+    {
+        bool several = count > 1;
         var gap = new TextBox { Text = "5" };
         var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var yes = new Button { Content = "Set date" };
-        var no = new Button { Content = "Cancel" };
+        var yes = new Button { Content = "Yes", IsDefault = true };
+        var no = new Button { Content = "No", IsCancel = true };
         var panel = new StackPanel { Margin = new Avalonia.Thickness(20), Spacing = 10 };
         panel.Children.Add(new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = "Date" });
-        panel.Children.Add(date);
-        panel.Children.Add(new TextBlock { Text = "Time" });
-        var timeRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        Grid.SetColumn(ampm, 1);
-        timeRow.Children.Add(time);
-        timeRow.Children.Add(ampm);
-        panel.Children.Add(timeRow);
+        var read = DateFields(panel, start);
         if (several)
         {
             panel.Children.Add(new TextBlock { Text = "Minutes between trophies" });
             panel.Children.Add(gap);
         }
         panel.Children.Add(error);
-        panel.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { yes, no } });
+        panel.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Children = { yes, no } });
         var dialog = new Window
         {
             Title = "Set date", Width = 440, SizeToContent = SizeToContent.Height,
@@ -647,11 +737,74 @@ public partial class MainWindow
         (DateTime, int)? result = null;
         yes.Click += (_, _) =>
         {
-            if (!DateTime.TryParseExact($"{date.Text?.Trim()} {time.Text?.Trim()} {ampm.SelectedItem}", new[] { "M/d/yyyy h:mm:ss tt", "M/d/yyyy h:mm tt" }, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out var when) || when.Year < 2000 || when.Year > 2090)
+            if (read() is not { } moment)
                 error.Text = "Use MM/DD/YYYY and hh:mm:ss";
             else if (!int.TryParse(gap.Text, out int minutes) || minutes < 0 || minutes > 1440)
                 error.Text = "Gap must be 0 to 1440 minutes";
-            else { result = (when, minutes); dialog.Close(); }
+            else if (moment.AddMinutes((double)(count - 1) * (several ? minutes : 0)) > clock)
+                error.Text = Ahead(clock);
+            else { result = (moment, minutes); dialog.Close(); }
+        };
+        no.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(this);
+        return result;
+    }
+
+    private async void ScramblePicked_Click(object? sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (Selected() is { } set) await ScrambleDatesAsync(set, PickedIn(set));
+    });
+
+    // Random unlock times between two dates, never ahead of the console's clock.
+    private async Task ScrambleDatesAsync(PS5TrophySet set, List<PS5Trophy> picked)
+    {
+        var todo = picked.Where(t => t.StateKnown && t.IsUnlocked).ToList();
+        if (todo.Count == 0) { Log("Nothing selected is unlocked"); return; }
+        var now = await ConsoleClockAsync();
+        long clock = new DateTimeOffset(now).ToUnixTimeSeconds();
+        var chosen = await AskRangeAsync($"Give {(todo.Count == 1 ? "1 trophy" : $"{todo.Count} trophies")} in {set.GameName} random unlock dates. A running game is closed.", now.Date.AddDays(-7), now);
+        if (chosen is not { } range) return;
+        long lo = new DateTimeOffset(range.From).ToUnixTimeSeconds(), hi = Math.Min(new DateTimeOffset(range.To).ToUnixTimeSeconds(), clock);
+        var offsets = todo.Select(_ => Random.Shared.NextInt64(hi - lo)).OrderBy(x => x).ToList();
+        // shuffled, with the platinum last
+        var order = todo.OrderBy(t => t.Grade == "P" ? 2.0 : Random.Shared.NextDouble()).ToList();
+        if (!await CloseGamesAsync()) return;
+        await KeepOriginalAsync(set);
+        var command = _ps4.Contains(set) ? "probe:trpdate" : "probe:trpdate5";
+        long us = (lo + 62135596800L) * 1_000_000L;
+        var (ok, message) = await _ps5.TrophyUnlockAsync($"{command}:{us}:0:{set.NpCommunicationId}:{set.UserId}:{string.Join(",", order.Select((t, i) => $"{t.Id}+{offsets[i]}"))}");
+        Log(ok ? message : $"Scramble failed: {message}");
+        if (!ok) return;
+        for (int i = 0; i < order.Count; i++) order[i].UnlockedTime = DateTimeOffset.FromUnixTimeSeconds(lo + offsets[i]).LocalDateTime;
+        RememberDates(set, order);
+        Reshow(set);
+    }
+
+    private async Task<(DateTime From, DateTime To)?> AskRangeAsync(string message, DateTime from, DateTime to)
+    {
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var yes = new Button { Content = "Yes", IsDefault = true };
+        var no = new Button { Content = "No", IsCancel = true };
+        var panel = new StackPanel { Margin = new Avalonia.Thickness(20), Spacing = 10 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = Avalonia.Media.TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "From:", FontWeight = Avalonia.Media.FontWeight.Bold });
+        var readFrom = DateFields(panel, from);
+        panel.Children.Add(new TextBlock { Text = "To:", FontWeight = Avalonia.Media.FontWeight.Bold });
+        var readTo = DateFields(panel, to);
+        panel.Children.Add(error);
+        panel.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Children = { yes, no } });
+        var dialog = new Window
+        {
+            Title = "Scramble dates", Width = 440, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false, Content = panel,
+        };
+        (DateTime, DateTime)? result = null;
+        yes.Click += (_, _) =>
+        {
+            if (readFrom() is not { } a || readTo() is not { } b) error.Text = "Use MM/DD/YYYY and hh:mm:ss";
+            else if (a > to || b > to) error.Text = Ahead(to);
+            else if (b <= a) error.Text = "From must be before To";
+            else { result = (a, b); dialog.Close(); }
         };
         no.Click += (_, _) => dialog.Close();
         await dialog.ShowDialog(this);
@@ -793,7 +946,8 @@ public partial class MainWindow
     {
         var users = (await _ps5.ListDirAsync("/user/home"))
             .Where(u => u.IsDirectory && !u.Name.StartsWith('.')).ToList();
-        AssignProfile(sets, users.Select(u => u.Name).ToList());
+        var names = await ProfileNamesAsync();
+        string NameOf(string uid) => sets.FirstOrDefault(s => s.UserId == uid && s.UserName.Length > 0)?.UserName ?? names.GetValueOrDefault(uid, "");
         foreach (var user in users)
         {
             var temp = Directory.CreateTempSubdirectory("trophy");
@@ -803,12 +957,28 @@ public partial class MainWindow
                 if (await DownloadTrackerAsync(user.Name, local))
                     _records[user.Name] = RecordCounts(local);
                 if (File.Exists(local))
-                    ReadTracker(local, user.Name, sets.FirstOrDefault(s => s.UserId == user.Name)?.UserName ?? "", sets);
+                    ReadTracker(local, user.Name, NameOf(user.Name), sets);
                 await AddNewPs4Async(user.Name, sets);
             }
             catch (Exception ex) { Log($"Console record not read: {ex.Message}"); }
             finally { temp.Delete(true); }
         }
+        AssignProfile(sets, users.Select(u => u.Name).ToList());
+        foreach (var set in sets.Where(s => s.UserName.Length == 0)) set.UserName = NameOf(set.UserId);
+    }
+
+    // Names of profiles that have no PS5 trophies to read them from.
+    private async Task<Dictionary<string, string>> ProfileNamesAsync()
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await WebAsync("/records", Array.Empty<byte>()));
+            Dictionary<string, string> Read(string key) =>
+                doc.RootElement.GetProperty(key).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "");
+            _accounts = Read("accounts");
+            return Read("names");
+        }
+        catch (Exception ex) { Log($"Profile names not read: {ex.Message}"); return new(); }
     }
 
     // PS4 games the console has not put in its database yet (first played since the last boot).
@@ -897,6 +1067,13 @@ public partial class MainWindow
             bool ps4 = key.StartsWith("10:");
             var npwr = key[(key.IndexOf(':') + 1)..];
             var set = ps4 ? null : sets.FirstOrDefault(s => s.UserId == uid && s.NpCommunicationId == npwr);
+            if (set == null && !ps4 && (set = sets.FirstOrDefault(s => s.UserId.Length == 0 && s.NpCommunicationId == npwr)) != null)
+            {
+                set.UserId = uid;
+                set.UserName = userName;
+                set.NoData = set.StateKnown = true;
+                foreach (var t in set.Trophies) { t.StateKnown = true; t.IsUnlocked = false; }
+            }
             if (set == null)
             {
                 set = new PS5TrophySet { NpCommunicationId = npwr, GameName = r.GetString(1), IsPs4 = ps4, UserId = uid, UserName = userName };

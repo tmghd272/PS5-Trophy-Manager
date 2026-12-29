@@ -2805,6 +2805,7 @@ static int read_whole_file(const char *path, uint8_t **out, size_t *out_sz) {
 //   per set: u8 npwrLen|npwr, u8 tidLen|tid, u8 uidLen|uid, u8 nameLen|uname,
 //            u32 confLen|tropconf.json, u32 metaLen|tropmeta.json,
 //            u32 trpLen|TRPTITLE.DAT (0 if the user never registered it)
+static int trophy_npwr_ok(const char *n);
 void handle_trophy_list(client_session_t *session) {
     // Collect NPWR ids that actually have a conf archive (registered sets).
     DIR *conf = opendir("/user/trophy2/nobackup/conf");
@@ -2825,7 +2826,7 @@ void handle_trophy_list(client_session_t *session) {
     struct dirent *e;
     while ((e = readdir(conf)) && count < 256) {
         dbg_log("tl ent "); dbg_log(e->d_name); dbg_log("\n");
-        if (strncmp(e->d_name, "NPWR", 4) != 0) continue;
+        if (!trophy_npwr_ok(e->d_name)) continue;   // skips renamed or stray folders
         const char *npwr = e->d_name;
 
         char ucp_path[PATH_MAX];
@@ -4478,6 +4479,36 @@ static void ps4_clean(char *t, size_t n) {   // no separators inside a field
     for (; *t; t++) if (*t == '|' || *t == '\n' || *t == '\r') *t = ' ';
 }
 
+// Section names for the groups seen in a list, as "G|id|name" lines. A running
+// game takes (context, handle) and keeps the title @0x20 behind a size field; the
+// system wrapper takes (handle, context) and starts {int id; char name[128]}.
+static int ps4_group_names(rpc_sess_t *s, pid_t pid, intptr_t fn, int32_t a, int32_t b,
+                           intptr_t at_det, intptr_t at_data, int title, const uint8_t *seen, char *out, int n) {
+    int want = 0, got = 0;
+    long rc = 0;
+    for (int g = 0; g < 100; g++) want += seen[g];
+    if (!want) return n;                        // base game only
+    for (int g = 0; fn > 0 && g < 100 && !s->dead && n < PS4_LIST_MAX - 400; g++) {
+        if (!seen[g]) continue;
+        uint8_t det[0x4a0] = {0};               
+        uint64_t size = sizeof(det), data[5] = { 40, 0, 0, 0, 0 };
+        if (title == 0x20) memcpy(det, &size, 8);
+        rpc_write(pid, at_det, det, sizeof(det));
+        rpc_write(pid, at_data, data, sizeof(data));
+        rc = rpc_call(s, fn, a, b, g, at_det, at_data, 0);
+        if ((int32_t)rc) continue;
+        rpc_read(pid, at_det, det, sizeof(det));
+        ps4_clean((char *)det + title, 128);
+        if (!det[title]) continue;
+        n += snprintf(out + n, PS4_LIST_MAX - n, "G|%d|%s\n", g, (char *)det + title);
+        got++;
+    }
+    if (n < PS4_LIST_MAX - 120)
+        n += snprintf(out + n, PS4_LIST_MAX - n, "D|group names: %d of %d, function %s, last 0x%x\n",
+                      got, want, fn > 0 ? "found" : "missing", (uint32_t)rc);
+    return n;
+}
+
 static void ps4_trophy(client_session_t *session, int list, int want /* -1 = all */,
                        int label, int expect /* trophies in the wanted set, 0 = any */) {
     pid_t me = getpid();
@@ -4498,6 +4529,7 @@ static void ps4_trophy(client_session_t *session, int list, int want /* -1 = all
     SYM(f_info, "GetTrophyInfo");     SYM(f_unl, "UnlockTrophy");
     SYM(f_dh, "DestroyHandle");       SYM(f_dc, "DestroyContext");
     SYM(f_state, "GetTrophyUnlockState");
+    SYM(f_grp, "GetGroupInfo");
 #undef SYM
     intptr_t f_fg = 0;
     if (!krpc_dynlib_handle(pid, "libSceUserService.sprx", &ush) && ush)
@@ -4599,6 +4631,7 @@ static void ps4_trophy(client_session_t *session, int list, int want /* -1 = all
         int ok = 0, had = 0, failed = 0;
         long last = 0;
         s.limit_ms = 20000;          // an unlock can take far longer than a read
+        uint8_t seen[100] = {0};
         for (int id = 0; id < count && !s.dead; id++) {
             if (list) {
                 static np_details_t d;
@@ -4618,6 +4651,7 @@ static void ps4_trophy(client_session_t *session, int list, int want /* -1 = all
                 }
                 if ((int32_t)src == 0) st.unlocked = (flags[id / 32] >> (id % 32)) & 1;
                 ps4_clean(d.name, sizeof(d.name)); ps4_clean(d.desc, sizeof(d.desc));
+                if (d.group >= 0 && d.group < 100) seen[d.group] = 1;
                 if (n < PS4_LIST_MAX - 1400)
                     n += snprintf(out + n, PS4_LIST_MAX - n, "T|%d|%d|%d|%d|%d|%s|%s|%llu\n",
                                   id, st.unlocked, d.grade, d.hidden, d.group, d.name, d.desc,
@@ -4630,6 +4664,8 @@ static void ps4_trophy(client_session_t *session, int list, int want /* -1 = all
                 else failed++;
             }
         }
+        if (list && !s.dead)
+            n = ps4_group_names(&s, pid, f_grp, ctx, hnd, at_det, at_data, 0x20, seen, out, n);
         if (list && n < PS4_LIST_MAX - 400)
             n += snprintf(out + n, PS4_LIST_MAX - n,
                 "D|game says %u of %d unlocked; state call 0x%x gave %d [%08x %08x] count %u; raw%s\n",
@@ -4804,19 +4840,24 @@ static int trpm_trans_date(int tid, uint64_t value) {
 }
 // base 0 blanks the date. Otherwise the i-th listed trophy gets base + i * step
 // (microseconds since 0001-01-01 UTC).
+// Seconds added to one trophy's date, by id: "id+seconds" in the id list.
+static uint64_t g_date_off[512];
+
 static void trp_write_date(client_session_t *session, const char *arg, uint64_t base, uint64_t step) {
-    char npwr[13] = "", uid[9] = "", list[600] = ""; int ids[128], n = 0;
-    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%599[0-9,]", npwr, uid, list) == 3)
+    char npwr[13] = "", uid[9] = "", list[2400] = ""; int ids[128], n = 0;
+    memset(g_date_off, 0, sizeof(g_date_off));
+    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%2399[0-9,+]", npwr, uid, list) == 3)
         for (char *s = list, *end; *s && n < 128; s = *end ? end + 1 : end) {
             long v = strtol(s, &end, 10);
             if (end == s || v < 0 || v > 127) { n = 0; break; }
+            if (*end == '+') g_date_off[v] = strtoull(end + 1, &end, 10) * 1000000ULL;
             ids[n++] = (int)v;
         }
     if (!n || !trophy_npwr_ok(npwr)) {
         send_error(session->sock, "use probe:trpblank:<npwr>:<userid>:<id,id,...>"); return;
     }
     uint64_t want[128];
-    for (int i = 0; i < n; i++) want[i] = base ? base + (uint64_t)i * step : 0;
+    for (int i = 0; i < n; i++) want[i] = base ? base + (uint64_t)i * step + g_date_off[ids[i]] : 0;
     char img[PATH_MAX], key[PATH_MAX], keep[PATH_MAX], p[PATH_MAX], msg[400];
     struct stat st;
     snprintf(img, sizeof(img), "/user/home/%s/trophy/data/%s/trophy.img", uid, npwr);
@@ -4944,7 +4985,7 @@ static int tm_stats_date5(const char *uid, const char *npwr, const char *keep, c
         tid[m] = (int)trp_u32be(title + o + 16);
         old_t[m] = new_t[m] = 0; used[m] = 0;
         for (int i = 0; i < 8; i++) old_t[m] = old_t[m] << 8 | title[o + 32 + i];
-        for (int i = 0; i < n; i++) if (ids[i] == tid[m]) { new_t[m] = base + (uint64_t)i * step; break; }
+        for (int i = 0; i < n; i++) if (ids[i] == tid[m]) { new_t[m] = base + (uint64_t)i * step + g_date_off[ids[i]]; break; }
         m++;
     }
     int matched = 0;
@@ -4986,11 +5027,13 @@ static int tm_stats_date5(const char *uid, const char *npwr, const char *keep, c
     return matched;
 }
 static void trp_write_date5(client_session_t *session, const char *arg, uint64_t base, uint64_t step) {
-    char npwr[13] = "", uid[9] = "", list[600] = ""; int ids[128], n = 0, done = 0;
-    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%599[0-9,]", npwr, uid, list) == 3)
+    char npwr[13] = "", uid[9] = "", list[2400] = ""; int ids[128], n = 0, done = 0;
+    memset(g_date_off, 0, sizeof(g_date_off));
+    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%2399[0-9,+]", npwr, uid, list) == 3)
         for (char *s = list, *end; *s && n < 128; s = *end ? end + 1 : end) {
             long v = strtol(s, &end, 10);
             if (end == s || v < 0 || v > 511) { n = 0; break; }
+            if (*end == '+') g_date_off[v] = strtoull(end + 1, &end, 10) * 1000000ULL;
             ids[n++] = (int)v;
         }
     if (!n || !trophy_npwr_ok(npwr)) { send_error(session->sock, "use probe:trpblank5:<npwr>:<userid>:<id,id,...>"); return; }
@@ -5018,11 +5061,11 @@ static void trp_write_date5(client_session_t *session, const char *arg, uint64_t
         for (int i = 0; i < n; i++) if (trp_u32be(data + o + 16) == (uint32_t)ids[i]) { at = i; break; }
         uint64_t old = 0;
         for (int i = 0; i < 8; i++) old = old << 8 | data[o + 32 + i];
-        uint64_t now = at < 0 ? old : base ? base + (uint64_t)at * step : 0;
+        uint64_t now = at < 0 ? old : base ? base + (uint64_t)at * step + g_date_off[ids[at]] : 0;
         if (old > old_latest) old_latest = old;
         if (now > new_latest) new_latest = now;
         if (at < 0 || (!base && !old)) continue;
-        uint64_t ts = base ? base + (uint64_t)at * step : 0;
+        uint64_t ts = base ? base + (uint64_t)at * step + g_date_off[ids[at]] : 0;
         for (int i = 0; i < 8; i++) {
             size_t x = o + 32 + i, y = o + 48 + i;
             uint8_t b = (uint8_t)(ts >> (56 - 8 * i));
@@ -5121,6 +5164,7 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
     SYM(f_unl, "SystemWrapDebugUnlockTrophy");
     SYM(f_data, "SystemWrapGetTrophyData");
     SYM(f_tdet, "SystemWrapGetTitleDetails"); SYM(f_det, "SystemWrapGetTrophyDetails");
+    SYM(f_grp, "SystemWrapGetGroupDetails");
 #undef SYM
     intptr_t f_op = unlock == 2 ? f_det : unlock ? f_unl : f_lock, f_fg = 0;
     if (!krpc_dynlib_handle(pid, "libSceUserService.sprx", &ush) && ush)
@@ -5167,6 +5211,7 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
             out = malloc(PS4_LIST_MAX);
             if (out) on = snprintf(out, PS4_LIST_MAX, "NPLIST\n");
             int got = 0;
+            uint8_t seen[100] = {0};
             for (int id = 0; out && id < count && !s.dead && on < PS4_LIST_MAX - 1400; id++) {
                 uint8_t data[24] = {0};      // id, unlocked @4, time @8
                 uint64_t tick = 0;
@@ -5185,11 +5230,14 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
                     failed++; data_rc = (uint32_t)drc;
                 }
                 ps4_clean(d.name, sizeof(d.name)); ps4_clean(d.desc, sizeof(d.desc));
+                if (d.group >= 0 && d.group < 100) seen[d.group] = 1;
                 on += snprintf(out + on, PS4_LIST_MAX - on, "T|%d|%d|%d|%d|%d|%s|%s|%llu\n",
                                id, (int32_t)drc ? -1 : data[4] != 0, d.grade, d.hidden != 0, d.group, d.name, d.desc,
                                (unsigned long long)tick);
                 got++;
             }
+            if (out && got && !s.dead)
+                on = ps4_group_names(&s, pid, f_grp, hnd, ctx, at_det, at_td, 4, seen, out, on);
             clock_gettime(CLOCK_MONOTONIC, &t2);
             if (out && got && on < PS4_LIST_MAX - 200)
                 on += snprintf(out + on, PS4_LIST_MAX - on,
@@ -5358,7 +5406,7 @@ void handle_trophy_unlock(client_session_t *session, const char *arg) {
     // "...#<userid>" says whose list is meant. Unlocks and reads through the game
     // only ever act on the profile in use, so anything else is refused.
     uint32_t who = 0;
-    char cmd[1400];
+    char cmd[4096];
     const char *hash = strrchr(arg, '#');
     if (hash && (size_t)(hash - arg) < sizeof(cmd)) {
         who = (uint32_t)strtoul(hash + 1, NULL, 16);
@@ -5416,6 +5464,13 @@ void handle_trophy_unlock(client_session_t *session, const char *arg) {
             base < 63082281600000000ULL || base > 66000000000000000ULL || step > 86400000000ULL) {
             send_error(session->sock, "bad date"); return;
         }
+        // no unlock date may be ahead of the console's clock
+        const char *list = strrchr(a + used, ':');
+        uint64_t latest = (uint64_t)(time(NULL) + 62135596800LL) * 1000000ULL, last = base;
+        for (const char *s = list; s && (s = strchr(s, ',')); s++) last += step;   // gap between trophies
+        for (const char *s = list; s && (s = strchr(s, '+')); s++)                  // scrambled offsets
+            if (base + strtoull(s + 1, NULL, 10) * 1000000ULL > last) last = base + strtoull(s + 1, NULL, 10) * 1000000ULL;
+        if (last > latest) { send_error(session->sock, "that date is ahead of the console's clock"); return; }
         if (ps5) trp_write_date5(session, a + used, base, step);
         else trp_write_date(session, a + used, base, step);
         return;

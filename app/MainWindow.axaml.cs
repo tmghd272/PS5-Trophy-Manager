@@ -151,12 +151,15 @@ public partial class MainWindow : Window
         if (generation != _generation) return;
         foreach (var set in sets)
         {
-            TrophyParser.ParseTrophySet(set);
+            // one damaged game must not stop the whole list
+            try { TrophyParser.ParseTrophySet(set); }
+            catch (Exception ex) { Log($"{set.NpCommunicationId} not read: {ex.Message}"); }
             if (set.GameName.Length == 0) set.GameName = set.NpCommunicationId;
         }
         _ps4.Clear();
         _running.Clear();
         _installed.Clear();
+        _live.Clear();     // after a restore or a removed date the kept states are old
         _asked.Clear();
         _askedStored.Clear();
         _titleNpwr.Clear();
@@ -165,6 +168,8 @@ public partial class MainWindow : Window
         await FindInstalledAsync();
         await NameNewPs4Async(sets);
         if (generation != _generation) return;
+        // renamed copies such as NPWR05706_00_BK are not trophy lists; the web page skips them too
+        sets.RemoveAll(s => !System.Text.RegularExpressions.Regex.IsMatch(s.NpCommunicationId, @"^NPWR\d{5}_\d{2}$"));
         _sets = sets;
 
         var profiles = sets.Select(s => ProfileLabel(s.UserId))
@@ -220,6 +225,8 @@ public partial class MainWindow : Window
         TitleText.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
         if (set != null) foreach (var t in set.Trophies) t.Picked = false;
         TrophySearch.Text = "";
+        if (set != null && set.Trophies.Any(t => t.Grade.Length == 0)) _askedStored.Remove(LiveKey(set));
+        ShowSections(set);
         TrophyList.ItemsSource = Matching(set?.Trophies);
         bool ps4 = set != null && _ps4.Contains(set);
         if (set == null) TitleText.Text = "Select a game";
@@ -265,7 +272,7 @@ public partial class MainWindow : Window
     private async Task<bool> ConfirmAsync(string message)
     {
         var yes = new Button { Content = "Continue" };
-        var no = new Button { Content = "Cancel" };
+        var no = new Button { Content = "Cancel", IsCancel = true };
         var dialog = new Window
         {
             Title = "Confirm", Width = 440, SizeToContent = SizeToContent.Height,

@@ -7,6 +7,10 @@
 <h3 align="center">A trophy manager for jailbroken PS5 consoles, with a web panel and an optional desktop app.</h3>
 <h4 align="center">(Unlock, lock, back up and move your PS4 and PS5 trophies.)</h4>
 
+<p align="center">
+  <a href="https://github.com/tmghd272/PS5-Trophy-Manager/releases"><img src="https://img.shields.io/github/downloads/tmghd272/PS5-Trophy-Manager/total?label=total%20downloads" alt="Total downloads"/></a>
+</p>
+
 ---
 
 ## Preview
@@ -78,3 +82,5 @@ Open a game once on an account before importing trophies into it.
 Tested and works with PSN, but use it at your own risk. Changing trophies can get your account or console banned.
 
 ###### Created with C# (Avalonia) and C
+
+Browser fullscreen uses [ps5-web-browser-fullscreen](https://github.com/owendswang/ps5-web-browser-fullscreen) by owendswang (GPL-3.0).

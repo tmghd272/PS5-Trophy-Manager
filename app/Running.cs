@@ -132,15 +132,21 @@ public partial class MainWindow
         {
             UnlockAllButton.IsEnabled = ResetButton.IsEnabled = RevertButton.IsEnabled = false;
             PickBar.IsVisible = false;
+            ListNote.IsVisible = false;
+            ShowSections(null);
             PlatformTag.IsVisible = false;
-            LaunchButton.IsVisible = ExitButton.IsVisible = false;
+            LaunchButton.IsVisible = ExitButton.IsVisible = FixCountButton.IsVisible = false;
             return;
         }
         bool running = _running.Contains(set.NpCommunicationId);
+        ShowSections(set);
         foreach (var t in set.Trophies) { t.IsPs4 = _ps4.Contains(set); t.GameRunning = running; }
         ShowPicked();
         UnlockAllButton.IsEnabled = running && (set.ShownEarned < set.ShownTotal);
         ResetButton.IsEnabled = true;
+        // only when every state is known and the console's saved count differs
+        FixCountButton.IsVisible = set.TrackerEarned is { } saved && set.Trophies.Count > 0
+            && set.Trophies.All(t => t.StateKnown && t.Grade.Length > 0) && set.Trophies.Count(t => t.IsUnlocked) != saved;
         RevertButton.IsEnabled = File.Exists(OriginalPath(set));
         LaunchButton.IsVisible = !running && _installed.ContainsKey(set.NpCommunicationId);
         ExitButton.IsVisible = running;
@@ -151,9 +157,13 @@ public partial class MainWindow
         PlatformLabel.Foreground = set.TagForeground;
         PlatformLabel.Text = set.Platform;
         var title = $"{set.GameName}  {set.ProgressDisplay}";
-        if (ps4 && running && _asked.Add(set.NpCommunicationId)) _ = ReadLiveAsync(set);
-        if (ps4 && !running && set.Trophies.Count > 0 && _askedStored.Add(set.NpCommunicationId)) _ = ReadStoredAsync(set);
-        TitleText.Text = title + (running ? "  · Running" : "  · Start the game to unlock");
+        if (ps4 && running && _asked.Add(LiveKey(set))) _ = ReadLiveAsync(set);
+        if (ps4 && !running && set.Trophies.Count > 0 && _askedStored.Add(LiveKey(set))) _ = ReadStoredAsync(set);
+        TitleText.Text = title + (_reading.Contains(LiveKey(set)) ? "  · Reading trophies..." : running ? "  · Running" : "  · Start the game to unlock");
+        bool broken = !ps4 ? set.Trophies.Count == 0
+            : set.Trophies.All(t => t.Grade.Length == 0) && !_reading.Contains(LiveKey(set))
+              && (_noList.Contains(set.NpCommunicationId) || _readFailed.Contains(LiveKey(set)));
+        ListNote.IsVisible = broken;
         // the summary can include trophies that only PSN sync added
         if (set.TrackerEarned is { } summary && (ps4 ? summary > set.ShownEarned : set.StateKnown && summary > set.EarnedCount))
             TitleText.Text += $"\nConsole total: {summary}. Sync trophies to restore the rest (also uploads local unlocks).";

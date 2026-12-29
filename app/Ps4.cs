@@ -43,6 +43,8 @@ public partial class MainWindow
         Refresh_Click(sender, e);
     }
 
+    private readonly HashSet<string> _noList = new();   // PS4 games the console has no TROPHY.TRP for
+
     private async Task<byte[]?> GetTrpAsync(PS5Protocol proto, string npwr)
     {
         await _trpLock.WaitAsync();
@@ -66,23 +68,45 @@ public partial class MainWindow
     // Fills in one PS4 game's trophies and icons.
     private async Task LoadPs4DetailsAsync(PS5Protocol proto, PS5TrophySet set)
     {
-        if (await GetTrpAsync(proto, set.NpCommunicationId) is not { } bytes) return;
-        var files = Ps4Trp.Read(bytes);
+        if (await GetTrpAsync(proto, set.NpCommunicationId) is not { } bytes)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _noList.Add(set.NpCommunicationId);
+                if (ReferenceEquals(SetList.SelectedItem, set)) ApplyRunning();
+            });
+            return;
+        }
+        _noList.Remove(set.NpCommunicationId);
+        Dictionary<string, (byte[] Data, uint Flag)> files;
+        try { files = Ps4Trp.Read(bytes); }
+        catch (Exception ex)   // a damaged list is reported like a missing one
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                Log($"{set.GameName}: {ex.Message}");
+                _noList.Add(set.NpCommunicationId);
+                if (ReferenceEquals(SetList.SelectedItem, set)) ApplyRunning();
+            });
+            return;
+        }
         List<Ps4Trp.Info>? infos = null;
         string? problem = null;
         try { infos = Ps4Trp.Trophies(files, TrophyKey(), set.NpCommunicationId); }
         catch (Exception ex) { problem = ex.Message; }
 
         // Without names, the icons still give one row per trophy.
-        infos ??= Enumerable.Range(0, set.ConsoleTotal)
+        var total = set.ConsoleTotal > 0 ? set.ConsoleTotal
+            : files.Keys.Count(k => k.StartsWith("TROP") && k.EndsWith(".PNG"));
+        infos ??= Enumerable.Range(0, total)
             .Select(i => new Ps4Trp.Info(i, $"Trophy {i}", "", "", false, "default")).ToList();
 
         // The console only records a count for PS4, so single states are known at 0% and 100%.
-        bool all = set.ConsoleEarned == set.ConsoleTotal, none = set.ConsoleEarned == 0;
+        bool all = set.ConsoleTotal > 0 && set.ConsoleEarned == set.ConsoleTotal, none = set.ConsoleTotal > 0 && set.ConsoleEarned == 0;
         var rows = infos.Select(t => new PS5Trophy
         {
             Id = t.Id, Name = t.Name, Detail = t.Detail, Grade = t.Grade, Hidden = t.Hidden, GroupId = t.Group,
-            StateKnown = all || none, IsUnlocked = all,
+            StateKnown = t.Grade.Length > 0 && (all || none), IsUnlocked = all,
         }).ToList();
 
         await Dispatcher.UIThread.InvokeAsync(() =>

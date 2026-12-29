@@ -1045,9 +1045,21 @@ namespace TrophyManager
         public string StateDisplay => NotCounted ? "Locked" : NotOnConsole ? "Not on console" : !StateKnown
             ? ReadOnlyState ?? "—"
             : IsUnlocked
-                ? (UnlockedTime?.ToString("MM/dd/yyyy, hh:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture) ?? "Unlocked")
+                ? "Unlocked" + (UnlockedTime is { } at ? "\n" + at.ToString("MM/dd/yyyy, hh:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture) : "")
                 : "Locked";
-        public string GroupDisplay => string.IsNullOrEmpty(GroupId) || GroupId == "default" ? "Base" : GroupId;
+        private string _section = "";          // empty for games without sections
+        public string GroupDisplay
+        {
+            get => _section;
+            set
+            {
+                if (_section == value) return;
+                _section = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(GroupDisplay)));
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(HasSection)));
+            }
+        }
+        public bool HasSection => _section.Length > 0;
         public bool NotOnConsole { get; set; }      // file says earned, console does not
         public bool CanUnlock => GameRunning && Grade != "P" && (NotOnConsole || !(StateKnown && IsUnlocked));
         private bool _gameRunning;

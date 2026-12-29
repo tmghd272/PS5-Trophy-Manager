@@ -6,7 +6,7 @@ button,select,input{font:inherit;background:#3b3b3b;color:#fff;border:1px solid 
 button:hover{background:#4a4a4a}button:disabled{opacity:.4}button:focus,select:focus,input:focus{outline:2px solid #3b9ae1}
 main{flex:1;display:flex;gap:10px;min-height:0}#games{width:320px;flex:none;overflow:auto;background:#252526}#right{flex:1;display:flex;flex-direction:column;gap:8px;min-width:0}
 #title{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700}#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#list{flex:1;overflow:auto;background:#252526;position:relative;z-index:0}.picks{position:sticky;top:0;z-index:1;background:#252526;border-bottom:1px solid #3b3b3b}
-.game,.row{display:flex;gap:8px;align-items:center;padding:8px 12px}.game{width:100%;text-align:left;background:none;border:0;border-radius:0}.game:hover{background:#333}.game.on{background:#0f548c}
+.game,.row{display:flex;gap:8px;align-items:center;padding:8px 12px}.game{width:100%;text-align:left;background:none;border:0;border-radius:0}.game:hover{background:#333}#list>.row:not(.picks):hover{background:#333}.findrow{display:flex;gap:8px}.findrow input{flex:1;min-width:0}#section{max-width:320px}.game.on{background:#0f548c}
 img,.ph{width:48px;height:48px;flex:none;object-fit:contain}.ph{background:#333;border-radius:4px}.game img,.game .ph{width:40px;height:40px}
 .grow{flex:1;min-width:0}.line{display:flex;align-items:center;gap:7px}.name{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tag{border:1px solid #fff;border-radius:3px;padding:0 5px;font-size:10px;font-weight:700;background:#fff;color:#000}.tag.p4{background:#000;color:#fff}
@@ -14,22 +14,55 @@ img,.ph{width:48px;height:48px;flex:none;object-fit:contain}.ph{background:#333;
 .side{text-align:right;flex:none}.when{display:flex;gap:10px}.when label:first-child{flex:1}.when select{display:block;margin:4px 0 10px}.picks{flex-wrap:wrap}#ask input{display:block;width:100%;box-sizing:border-box;margin:4px 0 10px}.side button{font-size:11px;padding:3px 9px;margin:3px 0 0 6px}.P{color:#7fd4ff}.G{color:#ffd24a}.S{color:#c0c0c0}.B{color:#cd7f32}
 #log{height:80px;flex:none;overflow:auto;border:1px solid #555;border-radius:4px;padding:6px 10px;font-size:12px;white-space:pre-wrap}
 #ask{position:fixed;inset:0;z-index:10;background:#000a;display:none;align-items:center;justify-content:center}#settings{position:fixed;inset:0;z-index:10;background:#000a;display:none;align-items:center;justify-content:center}#settings>div{background:#2b2b2b;border:1px solid #555;padding:20px;border-radius:8px;width:440px;max-width:92%}#settings label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:13px}#delay{width:90px}
-#ask>div{background:#2b2b2b;border:1px solid #555;padding:20px;border-radius:8px;max-width:440px}#ask p{margin-top:0}
-@media(max-width:700px){body{padding:8px}.top{flex-wrap:wrap}main{flex-direction:column}#games{width:auto;height:35%}}
+#ask>div{background:#2b2b2b;border:1px solid #555;padding:20px;border-radius:8px;max-width:440px}#ask p{margin-top:0}#askError{color:#ff8a80;margin:0 0 10px}#askError:empty{display:none}#dateForm p.name{margin:0 0 6px}
 /* the console's browser is read from the couch */
 .tv body{font-size:18px}.tv .small,.tv .detail,.tv .count,.tv .note,.tv .check{font-size:15px}.tv #title{font-size:21px}.tv .tag{font-size:13px}
 .tv .side button{font-size:15px;padding:5px 12px}.tv input[type=checkbox]{width:20px;height:20px}.tv #games{width:390px}
 .tv img,.tv .ph{width:62px;height:62px}.tv .game img,.tv .game .ph{width:52px;height:52px}.tv #log{font-size:15px}
 .tv #ask>div,.tv #settings>div{max-width:560px}.tv #settings>div{width:560px}.tv #settings label{font-size:16px}
-#manager{display:none;position:fixed;inset:0;z-index:9;background:#000c;align-items:center;justify-content:center}
-#manager>div{background:#222;border-radius:8px;padding:14px;width:min(720px,94vw);max-height:86vh;display:flex;flex-direction:column;box-sizing:border-box}
-#managerList{overflow:auto}#managerBar{padding:10px 0;gap:8px;border-bottom:1px solid #444}#managerBar .sub{margin-right:auto;order:-1}#managerBar button:first-child{order:-2}.card{background:#2b2b2b;border-radius:8px;margin:10px 6px 0 0;padding:6px 0}.card>.head{padding:6px 12px}.card .row{padding:5px 12px}.card .row button{min-width:84px}.card input{margin:0}.del{color:#ff8a80}
+#manager,#saved{display:none;position:fixed;inset:0;z-index:9;background:#000c;align-items:center;justify-content:center}
+#manager>div,#saved>div{background:#222;border-radius:8px;padding:14px;width:min(720px,94vw);max-height:86vh;display:flex;flex-direction:column;box-sizing:border-box}
+#managerList,#savedList{overflow:auto}#managerBar{padding:10px 0;gap:8px;border-bottom:1px solid #444}#managerBar .sub{margin-right:auto;order:-1}#managerBar button:first-child{order:-2}.card{background:#2b2b2b;border-radius:8px;margin:10px 6px 0 0;padding:6px 0}.card>.head{padding:6px 12px}.card .row{padding:5px 12px}.card .row button{min-width:84px}.card input{margin:0}.del{color:#ff8a80}
+/* phones, upright or sideways: the page scrolls and every row is a fixed grid, so nothing can push past the screen */
+@media(max-width:700px),(max-height:500px) and (pointer:coarse){
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}html,body{overflow-x:hidden}
+body{padding:8px;height:auto;min-height:100vh}button,select,input{font-size:16px;min-width:0;max-width:100%}
+button{line-height:1.2;touch-action:manipulation}input[type=checkbox]{width:20px;height:20px;padding:0;margin:0;flex:none}
+.top{flex-wrap:wrap}.top button{font-size:14px;padding:7px 8px}#query{flex:1 0 100%;width:100%}#profile,#sort{flex:1 1 0;width:0}
+main{flex:none;flex-direction:column}#games{flex:none;width:auto;height:38vh}#right{flex:none}#title{flex-wrap:wrap}
+.findrow{flex-direction:column}#find,#section,#order{flex:none;width:100%;max-width:none}
+#list{flex:none;overflow:visible;min-height:30vh}#log{flex:none;overflow-wrap:anywhere}
+#bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#bar button{font-size:14px;padding:8px 4px}
+#bar button:last-child{grid-column:span 2}#bar .check{grid-column:1/-1;order:1}
+#list>.picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.picks button{font-size:13px;padding:8px 4px}
+.picks>div{grid-column:span 2;align-self:center}.picks button:last-child:nth-child(7){grid-column:span 2}
+#list>.row:not(.picks){flex-wrap:wrap}#list .grow .name{white-space:normal}#list .grow{overflow-wrap:anywhere}
+#list .side{flex-basis:100%;text-align:left;padding-left:84px}#list .side button{margin:6px 6px 0 0;padding:6px 12px;font-size:13px}
+/* windows */
+#manager>div,#saved>div{width:96vw;max-height:84vh;max-height:84dvh;padding:10px}
+#managerList,#savedList{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+#manager .row,#saved .row{padding-left:6px;padding-right:6px}
+#managerBar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex:none}#managerBar button{font-size:14px;padding:8px 4px}
+#managerBar .sub{grid-column:span 2;align-self:center}
+.card{margin-right:0}.card .head .name{white-space:normal;overflow-wrap:anywhere}.card .head .small{overflow-wrap:anywhere}
+.card .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.card .row input{grid-area:1/1;align-self:center;justify-self:start}.card .row .grow{grid-area:1/1/2/4;margin-left:30px;align-self:center}
+.card .row button{min-width:0;font-size:14px;padding:8px 4px}
+#savedList .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#savedList .grow{grid-column:1/-1}#savedList button{font-size:14px;padding:8px 4px}
+#savedList .row.sub{display:block}
+#ask>div,#settings>div{width:92vw;max-width:440px;max-height:84vh;max-height:84dvh;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding:16px}
+#ask button,#settings button{padding:8px 16px;margin:0 4px 6px 0}
+.when{gap:8px}.when label{min-width:0;flex:1}.when label:last-child{flex:0 0 80px}.when input,.when select{width:100%}
+#settings label{flex-wrap:wrap}}
+/* the page behind an open window stays put */
+body:has(#manager[style*=flex],#saved[style*=flex],#settings[style*=flex],#ask[style*=flex]){overflow:hidden}
 </style></head><body>
-<div class=top><button id=refresh>Refresh</button><button id=manage>Backup Library</button><button id=gear style="margin-left:auto">Settings</button></div>
+<div class=top><button id=refresh>Refresh</button><button id=manage>Backup Library</button><button id=full style="margin-left:auto" title=Fullscreen aria-label=Fullscreen><svg width=18 height=18 viewBox="0 0 16 16" fill=none stroke=currentColor stroke-width=1.8 style="display:block"><path d="M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4"/></svg></button><button id=gear>Settings</button></div>
 <div class=top><input id=query placeholder="Search games"><select id=profile></select><select id=sort><option>Name A-Z</option><option>Progress</option><option>Trophy count</option></select></div>
-<main><div id=games></div><div id=right><div id=title></div><div id=bar></div><input id=find placeholder="Search trophies"><div id=list></div></div></main><div id=log></div>
-<div id=ask><div><p id=askText></p><div id=dateForm hidden><label>Date (MM/DD/YYYY)<input id=dateIn></label><div class=when><label>Time (hh:mm:ss)<input id=timeIn></label><label>AM / PM<select id=ampm><option>AM</option><option>PM</option></select></label></div><label id=gapRow>Minutes between trophies<input id=gapIn type=number min=0 max=1440></label></div><button id=yes>Yes</button> <button id=no>No</button></div></div><input type=file id=file accept=.zip hidden>
+<main><div id=games></div><div id=right><div id=title></div><div id=bar></div><div class=findrow><input id=find placeholder="Search trophies"><select id=section hidden></select><select id=order><option>Sort by: Game Default</option><option>Sort by: Not Earned</option><option>Sort by: Earned Date (New - Old)</option><option>Sort by: Grade (Platinum - Bronze)</option></select></div><div id=list></div></div></main><div id=log></div>
+<div id=ask><div><p id=askText></p><div id=dateForm hidden><p class=name id=fromTitle hidden>From:</p><label>Date (MM/DD/YYYY)<input id=dateIn></label><div class=when><label>Time (hh:mm:ss)<input id=timeIn></label><label>AM / PM<select id=ampm><option>AM</option><option>PM</option></select></label></div><div id=toRow hidden><p class=name>To:</p><label>Date (MM/DD/YYYY)<input id=dateTo></label><div class=when><label>Time (hh:mm:ss)<input id=timeTo></label><label>AM / PM<select id=ampmTo><option>AM</option><option>PM</option></select></label></div></div><label id=gapRow>Minutes between trophies<input id=gapIn type=number min=0 max=1440></label></div><p id=askError></p><button id=yes>Yes</button> <button id=no>No</button></div></div><input type=file id=file accept=.zip hidden>
 <div id=manager><div><div class=row><div class="grow name">Backup Library</div><button id=closeManager>Close</button></div><div class=row id=managerBar></div><div id=managerList></div></div></div>
+<div id=saved><div><div class=row><div class="grow name">Saved Backups</div><button id=closeSaved>Close</button></div><div id=savedList></div></div></div>
 <div id=settings><div><p class=name>Settings</p>
 <label>PS5 Unlock All <select id=mode5><option value=slow>Slow (one at a time)</option><option value=fast>Fast (all at once)</option></select></label>
 <label>PS4 Unlock All <select id=mode4><option value=fast>Fast (all at once)</option><option value=slow>Slow (one at a time)</option></select></label>
@@ -42,14 +75,14 @@ const $=id=>document.getElementById(id), enc=new TextEncoder(), dec=new TextDeco
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function log(t){$('log').textContent+=new Date().toLocaleTimeString('en-GB')+'  '+t+'\n';$('log').scrollTop=1e9}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-function ask(text,dated){return new Promise(r=>{$('askText').textContent=text;$('dateForm').hidden=!dated;$('ask').style.display='flex';$('no').focus();
-  const done=v=>{$('ask').style.display='none';r(v)};$('yes').onclick=()=>done(true);$('no').onclick=()=>done(false)})}
+function ask(text,dated,check){return new Promise(r=>{$('askText').textContent=text;$('dateForm').hidden=!dated;$('toRow').hidden=dated!=='range';if(dated==='range')$('gapRow').hidden=true;$('ask').style.display='flex';$('askError').textContent='';$('fromTitle').hidden=dated!=='range';
+  const done=v=>{$('ask').style.display='none';r(v)};$('yes').onclick=()=>{const bad=check&&check();if(bad)$('askError').textContent=bad;else done(true)};$('no').onclick=()=>done(false)})}
 function post(url,body){return fetch(url,{method:'POST',headers:{'X-TM':'1'},body})}
 async function op(code,arg){const r=await post('/op?c='+code,arg||'');const data=new Uint8Array(await r.arrayBuffer());
   const t=+r.headers.get('X-R');return{ok:t!==0&&t!==2,data,get text(){return dec.decode(data)}}}
 async function call(path,params,body){const r=await post(path+'?'+new URLSearchParams(params),body);if(!r.ok)throw Error(await r.text()||'Request failed');return r}
 
-let sets=[],users=[],names={},labels={},installed={},running=[],current=null,busy=false;
+let sets=[],users=[],names={},accounts={},labels={},installed={},running=[],current=null,busy=false;
 const ids=s=>({n:s.npwr,u:s.uid,p:s.ps4?4:5});
 
 function parseList(d){const v=new DataView(d.buffer,d.byteOffset,d.byteLength);let o=2;const out=[];
@@ -85,18 +118,20 @@ async function load(){
   const keep=current&&current.npwr+current.uid;
   const [list,rec]=await Promise.all([op(80),call('/records',{}).then(r=>r.json())]);
   if(!list.ok)log('PS5 list: '+list.text);
-  users=rec.users;installed={};labels={};for(const[n,[title,label]]of Object.entries(rec.installed)){installed[n]=title;labels[n]=label}
+  users=rec.users;accounts=rec.accounts||{};installed={};labels={};for(const[n,[title,label]]of Object.entries(rec.installed)){installed[n]=title;labels[n]=label}
   const out=(list.ok?parseList(list.data):[]);out.forEach(parsePs5);
-  names={};for(const s of out)if(s.uid)names[s.uid]=s.user;
+  names={...rec.names};for(const s of out)if(s.uid){if(s.user)names[s.uid]=s.user;else s.user=names[s.uid]||''}
   for(const r of rec.rows){const ps4=r.key.startsWith('10:'),npwr=r.key.slice(r.key.indexOf(':')+1);
     let s=ps4?null:out.find(x=>!x.ps4&&x.uid===r.u&&x.npwr===npwr);
+    if(!s&&!ps4&&(s=out.find(x=>!x.ps4&&!x.uid&&x.npwr===npwr))){s.uid=r.u;s.user=names[r.u]||'';s.noData=true;for(const t of s.trophies){t.known=true;t.unlocked=false}}
     if(!s){s={npwr,name:r.name,ps4,uid:r.u,user:names[r.u]||'',title:'',trophies:[]};out.push(s)}
     s.total=r.total;s.earned=r.earned;s.tracker=r.earned;s.title=s.title||r.title;
   }
+  // a set with no files or record goes to the profile with its original backup, else the main one
   const count={};for(const s of out)if(s.uid)count[s.uid]=(count[s.uid]||0)+1;
   const main=Object.keys(count).sort((a,b)=>count[b]-count[a])[0]||users[0];
   for(const s of out)if(!s.uid&&main){
-    let uid=main;for(const u of users){if((await backups({npwr:s.npwr,uid:u})).includes('original')){uid=u;break}}
+    let uid=main;for(const u of users){try{if((await backups({npwr:s.npwr,uid:u})).includes('original')){uid=u;break}}catch(e){}}
     s.uid=uid;s.user=names[uid]||'';s.noData=true;for(const t of s.trophies){t.known=true;t.unlocked=false}}
   for(const s of out){const old=sets.find(x=>x.npwr===s.npwr&&x.uid===s.uid);if(!old)continue;s.icon=old.icon;s.trpDone=false;
     for(const t of s.trophies){const o=old.trophies.find(x=>x.id===t.id);if(o)t.icon=o.icon}
@@ -140,9 +175,10 @@ const url=b=>URL.createObjectURL(new Blob([b],{type:'image/png'}));
 
 function applyLive(s,text){
   const rows=[];const all=s.total>0&&s.earned===s.total,none=s.earned===0;
+  const names={};for(const line of text.split('\n')){const p=line.split('|');if(p[0]==='G'&&p[2])names[p[1]]=p[2];else if(line.startsWith('D|group'))log(s.name+': '+line.slice(2))}
   for(const line of text.split('\n')){const p=line.split('|');if(p.length<8||p[0]!=='T')continue;
     const refused=p[2]==='-1',us=+p[8]||0,old=s.trophies.find(t=>t.id===+p[1]);
-    rows.push({id:+p[1],name:p[6]||(old&&old.name)||'Hidden trophy',detail:p[7]||(old&&old.detail)||'',group:p[5]==='-1'?'':p[5],grade:['','P','G','S','B'][+p[3]]||'',hidden:p[4]!=='0'||!!(old&&old.hidden),
+    rows.push({id:+p[1],name:p[6]||(old&&old.name)||'Hidden trophy',detail:p[7]||(old&&old.detail)||'',group:p[5]==='-1'?'':names[p[5]]||p[5],grade:['','P','G','S','B'][+p[3]]||'',hidden:p[4]!=='0'||!!(old&&old.hidden),
       known:!refused||all||none,unlocked:refused?all:p[2]!=='0',live:true,when:p[2]==='1'&&us?new Date(us/1000-62135596800000):null,
       icon:(s.trophies.find(t=>t.id===+p[1])||{}).icon})}
   if(!rows.length)return false;
@@ -160,7 +196,7 @@ async function readPs4(s){
   if(r.ok&&r.text.startsWith('NPLIST\n')&&applyLive(s,r.text)){log('Read '+s.trophies.length+' trophies from '+s.name);try{localStorage.setItem(key,r.text)}catch(e){}}
   else{s.trpDone=false;log(s.name+' not read: '+r.text.slice(0,200))}}
 
-async function trp(s){if(!s.files){const r=await post('/trp?n='+s.npwr);s.files=r.ok?parseTrp(new Uint8Array(await r.arrayBuffer())):{}}
+async function trp(s){if(!s.files){const r=await post('/trp?n='+s.npwr);s.noList=r.status===404;try{s.files=r.ok?parseTrp(new Uint8Array(await r.arrayBuffer())):{}}catch(e){s.files={};s.noList=true}}
   if(!s.icon&&s.files['ICON0.PNG'])show(s,url(s.files['ICON0.PNG']))}
 let filling=false;
 async function gameIcons(){if(filling)return;filling=true;
@@ -168,11 +204,14 @@ async function gameIcons(){if(filling)return;filling=true;
   filling=false}
 
 async function details(s){
-  if(s.trpDone)return;s.trpDone=true;
+  if(s.trpDone)return;s.trpDone=true;s.reading=true;
+  try{await readDetails(s)}catch(e){log(s.name+' not read: '+e.message)}finally{s.reading=false;s.loaded=true;draw()}}   // loaded: a read has finished, so errors may show
+const BROKEN='Trophies could not be read: the trophy list or save files are missing or damaged. Start the game once and press Refresh, or use Reset to 0% to start over.';
+async function readDetails(s){
   if(s.ps4){
     await trp(s);
     await oneAtATime(()=>readPs4(s));
-    if(!s.trophies.length){const all=s.earned===s.total,none=s.earned===0;
+    if(!s.trophies.length&&!s.noList){const all=s.earned===s.total,none=s.earned===0;
       s.trophies=Array.from({length:s.total||0},(_,i)=>({id:i,name:'Trophy '+i,detail:'',grade:'',known:all||none,unlocked:all}))}
     for(const t of s.trophies){const f=s.files['TROP'+String(t.id).padStart(3,'0')+'.PNG'];if(f&&!t.icon)t.icon=url(f)}
     draw();return}
@@ -198,7 +237,7 @@ const picked=new Set();let pickedIn=null;
 // Every word of the search has to fit. Grades and lock states match only themselves.
 function matches(t,search){
   const grade={P:'platinum',G:'gold',S:'silver',B:'bronze'}[t.grade]||'';
-  const text=[nameOf(t),concealed(t)?'':t.detail,!t.group||t.group==='default'?'Base':t.group,t.known&&t.unlocked&&t.when?date12(t.when):''].join('\n').toLowerCase();
+  const text=[nameOf(t),concealed(t)?'':t.detail,current?sectionText(current,t):'',t.known&&t.unlocked&&t.when?date12(t.when):''].join('\n').toLowerCase();
   return search.toLowerCase().split(' ').filter(Boolean).every(w=>
     w==='lock'||w==='locked'?t.known&&!t.unlocked:w==='unlock'||w==='unlocked'?t.known&&t.unlocked:
     ['platinum','gold','silver','bronze'].includes(w)?grade===w:text.includes(w))}
@@ -226,13 +265,16 @@ function draw(){
   else if(installed[s.npwr])bar.append(button('Launch Game',()=>launch(s)));
   bar.append(button('Unlock All',()=>unlock(s,null),!on||s.trophies.length>0&&s.trophies.every(t=>t.grade==='P'||t.known&&t.unlocked)),button('Revert',()=>revert(s),!originals.has(s.npwr+s.uid)),button('Backup',()=>backup(s)),
     
-    button('Reset to 0%',()=>reset(s),s.ps4&&!on));
+    button('Reset to 0%',()=>reset(s)));
+  if(countOff(s))bar.append(button('Fix Count',()=>fixCount(s)));
   // the PS5 browser can't download or upload files
   if(!onConsole)bar.append(button('Import',()=>{$('file').value='';$('file').click()}),button('Export',()=>exportZip(s)));
   bar.append(hiddenSwitch());
   const saved=button('Manage Backups',()=>showBackups(s));saved.style.marginLeft='auto';bar.append(saved);
   if(pickedIn!==s){picked.clear();pickedIn=s}
-  const shown=s.trophies.filter(t=>matches(t,$('find').value));
+  sections(s);
+  const shown=ordered(s.trophies.filter(t=>matches(t,$('find').value)&&(!$('section').value||sectionOf(t)===$('section').value)));
+  if(s.loaded&&!s.reading&&s.trophies.length&&s.trophies.every(t=>!t.grade))list.append(el('div','row small',BROKEN));
   if(s.trophies.length){
     const sel=s.trophies.filter(t=>picked.has(t.id)),line=el('div','row picks');
     const every=shown.length>0&&shown.every(t=>picked.has(t.id));
@@ -242,12 +284,12 @@ function draw(){
     if(sel.length){
       line.append(button('Unlock',()=>unlockAll(s,sel),!on));
       line.append(s.ps4?button('Lock',()=>lockMany(s,sel),!on):button('Lock',()=>ps5Lock(s,sel)));
-      line.append(button('Set date',()=>setDates(s,sel)),button('Remove date',()=>removeDates(s,sel)))}
+      line.append(button('Set date',()=>setDates(s,sel)),button('Scramble dates',()=>scrambleDates(s,sel)),button('Remove date',()=>removeDates(s,sel)))}
     list.append(line)}
   for(const t of shown){
     const covered=concealed(t),pic=picture(covered?{}:t);t.img=covered?null:pic;
     const row=el('div','row');const txt=el('div','grow'),side=el('div','side');
-    txt.append(el('div','name',nameOf(t)),el('div','detail',covered?'':t.detail),el('div','small',!t.group||t.group==='default'?'Base':t.group));
+    txt.append(el('div','name',nameOf(t)),el('div','detail',covered?'':t.detail),...(sectionText(s,t)?[el('div','small',sectionText(s,t))]:[]));
     const state=!t.known?'—':t.unlocked?(t.notOnConsole?'Not on console':'Unlocked'):'Locked';
     side.append(el('div',t.grade,{P:'Platinum',G:'Gold',S:'Silver',B:'Bronze'}[t.grade]||''),el('div','small',state));
     if(t.known&&t.unlocked&&t.when)side.append(el('div','small',date12(t.when)));
@@ -258,8 +300,10 @@ function draw(){
     if(on===false&&t.known&&t.unlocked&&t.when)side.append(button('Remove date',()=>removeDates(s,[t])));
     const box=el('input');box.type='checkbox';box.checked=picked.has(t.id);box.disabled=busy;
     box.onchange=()=>{box.checked?picked.add(t.id):picked.delete(t.id);draw()};
+    // a click anywhere on the row ticks it; the buttons keep their own action
+    row.style.cursor='pointer';row.onclick=e=>{if(!busy&&!e.target.closest('button,input'))box.click()};
     row.append(box,pic,txt,side);list.append(row)}
-  if(!s.trophies.length)list.append(el('div','row small',s.ps4?'Reading trophies...':'No trophies'));
+  if(!s.trophies.length)list.append(el('div','row small',!s.loaded||s.reading?'Reading trophies...':BROKEN));
   list.scrollTop=ltop}
 
 async function run(fn){if(busy)return;busy=true;draw();try{await fn()}catch(e){log(e.message)}await readOriginals();busy=false;draw()}
@@ -363,17 +407,21 @@ async function ps5Lock(s,sel){
 function date12(d){const p=n=>String(n).padStart(2,'0');
   return p(d.getMonth()+1)+'/'+p(d.getDate())+'/'+d.getFullYear()+', '+p(d.getHours()%12||12)+':'+p(d.getMinutes())+':'+p(d.getSeconds())+(d.getHours()<12?' AM':' PM')}
 
+// the console's clock in seconds: no unlock date may be later than it
+const consoleClock=async()=>Number(await (await call('/now',{})).text());
+const ahead=t=>'That is ahead of the console\'s clock ('+date12(new Date(t*1000))+')';
 async function setDates(s,sel){
   const todo=sel.filter(t=>t.known&&t.unlocked);
   if(!todo.length){log('Nothing selected is unlocked');return}
-  const now=date12(todo[0].when||new Date());
+  const clock=await consoleClock(),now=date12(todo[0].when||new Date(clock*1000));
   $('dateIn').value=now.slice(0,10);$('timeIn').value=now.slice(12,20);$('ampm').value=now.slice(21);
   $('gapIn').value=5;$('gapRow').hidden=todo.length<2;
-  if(!await ask('Set the unlock date of '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'. A running game is closed.',true))return;
-  const m=($('dateIn').value.trim()+' '+$('timeIn').value.trim()+' '+$('ampm').value).match(/^(\d\d?)\/(\d\d?)\/(\d{4}) (\d\d?):(\d\d)(?::(\d\d))? ([AP])M$/),gap=Number($('gapIn').value);
-  const when=m&&new Date(+m[3],m[1]-1,+m[2],m[4]%12+(m[7]==='P'?12:0),+m[5],+(m[6]||0));
-  if(!m||+m[3]<2000||+m[3]>2090||when.getMonth()!==m[1]-1||when.getDate()!==+m[2]||+m[4]<1||+m[4]>12||+m[5]>59||+(m[6]||0)>59){log('Bad date or time, use MM/DD/YYYY and hh:mm:ss');return}
-  if(!Number.isInteger(gap)||gap<0||gap>1440){log('Gap must be 0 to 1440 minutes');return}
+  let when,gap;
+  const check=()=>{when=readDate('dateIn','timeIn','ampm');gap=Number($('gapIn').value);
+    if(!when)return 'Use MM/DD/YYYY and hh:mm:ss';
+    if(!Number.isInteger(gap)||gap<0||gap>1440)return 'Gap must be 0 to 1440 minutes';
+    if(when.getTime()/1000+(todo.length-1)*gap*60>clock)return ahead(clock)};
+  if(!await ask('Set the unlock date of '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'. A running game is closed.',true,check))return;
   if(!await closeGames())return;
   await keepOriginal(s);
   // microseconds since year 1, built as text to stay exact
@@ -383,6 +431,36 @@ async function setDates(s,sel){
   log(r.text);
   // show the new dates without reading the list again (a PS4 read attaches to the system UI)
   todo.forEach((t,i)=>t.when=new Date(when.getTime()+i*gap*60000));draw()}
+
+const readDate=(d,t,a)=>{
+  const m=($(d).value.trim()+' '+$(t).value.trim()+' '+$(a).value).match(/^(\d\d?)\/(\d\d?)\/(\d{4}) (\d\d?):(\d\d)(?::(\d\d))? ([AP])M$/);
+  if(!m||+m[3]<2000||+m[3]>2090||+m[4]<1||+m[4]>12||+m[5]>59||+(m[6]||0)>59)return null;
+  const w=new Date(+m[3],m[1]-1,+m[2],m[4]%12+(m[7]==='P'?12:0),+m[5],+(m[6]||0));
+  return w.getMonth()===m[1]-1&&w.getDate()===+m[2]?w:null};
+// random unlock times between two dates, never ahead of the console's clock
+async function scrambleDates(s,sel){
+  const todo=sel.filter(t=>t.known&&t.unlocked);
+  if(!todo.length){log('Nothing selected is unlocked');return}
+  const clock=await consoleClock(),fill=(d,t,a,w)=>{const x=date12(w);$(d).value=x.slice(0,10);$(t).value=x.slice(12,20);$(a).value=x.slice(21)};
+  const start=new Date((clock-7*86400)*1000);start.setHours(0,0,0,0);
+  fill('dateIn','timeIn','ampm',start);fill('dateTo','timeTo','ampmTo',new Date(clock*1000));
+  let lo,hi;
+  const check=()=>{const from=readDate('dateIn','timeIn','ampm'),to=readDate('dateTo','timeTo','ampmTo');
+    if(!from||!to)return 'Use MM/DD/YYYY and hh:mm:ss';
+    lo=from.getTime()/1000;hi=to.getTime()/1000;
+    if(hi>clock||lo>clock)return ahead(clock);
+    if(hi<=lo)return 'From must be before To'};
+  if(!await ask('Give '+(todo.length===1?'1 trophy':todo.length+' trophies')+' in '+s.name+' random unlock dates. A running game is closed.','range',check))return;
+  const offs=todo.map(()=>Math.floor(Math.random()*(hi-lo))).sort((a,b)=>a-b);
+  // shuffled, with the platinum last
+  const order=todo.map(t=>[t.grade==='P'?2:Math.random(),t]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+  if(!await closeGames())return;
+  await keepOriginal(s);
+  const us=(Math.floor(lo)+62135596800)+'000000';
+  const r=await op(82,(s.ps4?'probe:trpdate:':'probe:trpdate5:')+us+':0:'+s.npwr+':'+s.uid+':'+order.map((t,i)=>t.id+'+'+offs[i]).join(','));
+  if(!r.ok){log('Scramble failed: '+r.text);return}
+  log(r.text);
+  order.forEach((t,i)=>t.when=new Date((Math.floor(lo)+offs[i])*1000));draw()}
 
 async function removeDates(s,sel){
   const todo=sel.filter(t=>t.known&&t.unlocked&&t.when);
@@ -394,11 +472,23 @@ async function removeDates(s,sel){
   if(!r.ok){log('Remove date failed: '+r.text);return}
   log(r.text);s.trpDone=false;await load()}
 
+// the console's saved count differs from the trophies shown
+const countOff=s=>s.tracker!==undefined&&s.trophies.length>0&&s.trophies.every(t=>t.known&&t.grade)&&s.trophies.filter(t=>t.unlocked).length!==s.tracker;
+async function fixCount(s){
+  const n=g=>s.trophies.filter(t=>t.unlocked&&t.grade===g).length,got=s.trophies.filter(t=>t.unlocked).length;
+  if(!await ask('Set the console count for '+s.name+' to '+got+'/'+s.trophies.length+'?'))return;
+  await call('/count',{...ids(s),c:[n('P'),n('G'),n('S'),n('B')].join(',')});
+  s.earned=s.tracker=got;log('Count fixed. Restart the console to see it there.');await load()}
+
 async function reset(s){
-  if(s.ps4)return ps4Lock(s,null);
   if(!await ask('Reset all trophies in '+s.name+'? A running game is closed.'))return;
   if(!await closeGames())return;
-  await call('/reset',ids(s));log('Reset done. Reopen the game; restart the console only if it still shows the old trophies.');await load()}
+  try{await call('/reset',ids(s))}catch(e){
+    if(!e.message.startsWith('could not keep')){await ask('Reset failed: '+e.message);return}
+    if(!await ask('The trophy files of '+s.name+' could not be backed up, they may be damaged. Reset anyway? This cannot be undone.'))return;
+    try{await call('/reset',{...ids(s),x:1})}catch(x){await ask('Reset failed: '+x.message);return}}
+  if(s.ps4){s.trophies=[];try{localStorage.removeItem('ps4b_'+s.uid+'_'+s.npwr)}catch(e){}}
+  log('Reset done. Reopen the game; restart the console only if it still shows the old trophies.');await load()}
 
 const onConsole=/PlayStation/i.test(navigator.userAgent);
 if(onConsole)document.documentElement.classList.add('tv');
@@ -422,12 +512,14 @@ function backupName2(b){const m=b.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/);if(
 
 async function showBackups(s){
   const all=(await backups(s)).filter(b=>b!=='import'&&b!=='export').sort().reverse();
-  await readOriginals();busy=false;draw();const list=$('list');list.textContent='';
-  const head=el('div','row');const close=el('button','','Close');close.onclick=draw;head.append(el('div','grow name','Saved Backups'),close);list.append(head);
-  for(const b of all){const row=el('div','row');row.append(el('div','grow',backupName2(b)),button('Restore',()=>restore(s,b,'Restore the '+backupName2(b)+' backup for '+s.name+'? A running game is closed.')),
-    button('Delete',()=>removeBackup(s,b)));list.append(row)}
+  await readOriginals();const list=$('savedList');list.textContent='';
+  const action=(text,fn)=>{const b=el('button','',text);b.onclick=()=>run(fn);return b};
+  for(const b of all){const row=el('div','row');row.append(el('div','grow',backupName2(b)),
+    action('Restore',()=>{$('saved').style.display='none';return restore(s,b,'Restore the '+backupName2(b)+' backup for '+s.name+'? A running game is closed.')}),
+    action('Delete',()=>removeBackup(s,b)));list.append(row)}
   if(!all.length)list.append(el('div','row sub','None yet'));
-  await new Promise(r=>close.addEventListener('click',r,{once:true}))}
+  $('saved').style.display='flex'}
+$('closeSaved').onclick=()=>$('saved').style.display='none';
 
 async function removeBackup(s,b){
   if(await ask(b==='original'
@@ -465,7 +557,7 @@ async function unzip(d){const v=new DataView(d.buffer),files={};let e=d.length-2
 
 // account id of a profile, read from any of its PS5 trophy files
 function accountId(uid){const own=sets.find(x=>x.uid===uid&&!x.ps4&&x.trp&&x.trp.length>=0x20C);
-  return own?Array.from(own.trp.subarray(0x200,0x208),b=>b.toString(16).padStart(2,'0')).join(''):uid}
+  return own?Array.from(own.trp.subarray(0x200,0x208),b=>b.toString(16).padStart(2,'0')).join(''):accounts[uid]||uid}
 function profileLabel(uid){const a=accountId(uid);return(names[uid]||uid)+(a===uid?'':' ('+a+')')}
 
 // game_account_date-time_hash
@@ -551,6 +643,51 @@ async function showManager(){
 $('manage').onclick=()=>run(showManager);$('closeManager').onclick=()=>$('manager').style.display='none';
 
 $('file').onchange=()=>{const f=$('file').files[0];if(f&&current)run(()=>importZip(current,f))};
+// base game and add-on sections; the picker only shows for games that have more than one
+const sectionOf=t=>!t.group||t.group==='default'?'Base':/^\d+$/.test(t.group)?'Section '+Number(t.group):t.group;
+let sectionKey='';
+function sectionText(s,t){return new Set(s.trophies.map(sectionOf)).size<2?'':sectionOf(t)==='Base'?s.name:sectionOf(t)}
+function sections(s){const p=$('section'),game=s.uid+s.npwr+'|',list=[...new Set(s.trophies.map(sectionOf))];
+  // "name (earned/total)", or only the total while some states are unknown
+  const label=(name,x)=>name+' ('+(x.every(t=>t.known)?x.filter(t=>t.unlocked).length+'/':'')+x.length+')';
+  const items=[['',label('All sections',s.trophies)],...list.map(k=>[k,label(k==='Base'?s.name:k,s.trophies.filter(t=>sectionOf(t)===k))])];
+  const key=game+items.map(x=>x.join('=')).join('\n');
+  p.hidden=list.length<2;
+  if(key===sectionKey)return;   // left alone, so an open dropdown stays open
+  const was=sectionKey.startsWith(game)?p.value:'';sectionKey=key;
+  p.textContent='';for(const [k,text] of items)p.append(new Option(text,k));
+  p.value=list.includes(was)?was:''}
+$('section').onchange=draw;
+
+// the same orders as the console's own trophy list, without rarity (that comes from PSN)
+function ordered(list){const by=$('order').selectedIndex,rank=g=>'PGSB'.indexOf(g),earned=t=>t.known&&t.unlocked;
+  if(by===1)list.sort((a,b)=>!!earned(a)-!!earned(b));
+  if(by===2)list.sort((a,b)=>(earned(b)&&b.when?+b.when:0)-(earned(a)&&a.when?+a.when:0));
+  if(by===3)list.sort((a,b)=>rank(a.grade)-rank(b.grade));
+  return list}
+// the PS5's circle button goes back a page: give it one to go back from while a window is open
+const windows=[['ask','no'],['settings','cancelSet'],['manager','closeManager'],['saved','closeSaved']];
+const topWindow=()=>windows.find(w=>$(w[0]).style.display==='flex');
+let armed=false;
+const arm=()=>{if(!armed&&topWindow()){history.pushState(null,'');armed=true}};
+for(const w of windows)new MutationObserver(arm).observe($(w[0]),{attributes:true,attributeFilter:['style']});
+window.addEventListener('popstate',()=>{armed=false;const w=topWindow();if(w){$(w[1]).click();setTimeout(arm)}else history.back()});
+$('order').onchange=draw;
+const fullNow=()=>document.fullscreenElement||document.webkitFullscreenElement;
+// phones have the browser's own full screen, so the button is left out there
+if(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1){$('full').hidden=true;$('gear').style.marginLeft='auto'}
+$('full').onclick=()=>{const d=document.documentElement,go=d.requestFullscreen||d.webkitRequestFullscreen,out=document.exitFullscreen||document.webkitExitFullscreen;
+  const no=()=>{$('full').title='Fullscreen is not supported in this browser';$('full').disabled=true};
+  if(!go){no();return}
+  try{const p=fullNow()?out.call(document):go.call(d);if(p)p.catch(no)}catch(e){no()}};
+const fullText=()=>{$('full').title=fullNow()?'Exit fullscreen':'Fullscreen';$('full').querySelector('path').setAttribute('d',fullNow()?'M5 1v4H1M15 5h-4V1M11 15v-4h4M1 11h4v4':'M1 5V1h4M11 1h4v4M15 11v4h-4M5 15H1v-4')};
+// on the PS5 the payload changes the browser's layout and reopens the page
+if(onConsole){const small=window.innerWidth===1920&&window.innerHeight===1080;
+  $('full').title=small?'Exit fullscreen':'Fullscreen';if(small)$('full').querySelector('path').setAttribute('d','M5 1v4H1M15 5h-4V1M11 15v-4h4M1 11h4v4');
+  $('full').onclick=async()=>{if(busy){log('Wait for the current task to finish');return}
+    $('full').disabled=true;log('Changing the browser layout, it reopens by itself...');
+    try{await call('/full',{r:small?1:0})}catch(e){log(e.message)}setTimeout(()=>$('full').disabled=false,30000)}}
+document.addEventListener('fullscreenchange',fullText);document.addEventListener('webkitfullscreenchange',fullText);
 $('query').oninput=draw;$('find').oninput=draw;$('profile').onchange=draw;$('sort').onchange=draw;
 $('refresh').onclick=()=>run(async()=>{if(current)current.trpDone=false;await load()});
 setInterval(async()=>{if(busy||document.hidden)return;const was=running.join();try{await updateRunning()}catch(e){return}if(running.join()!==was&&!busy)draw()},5000);

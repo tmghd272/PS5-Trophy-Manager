@@ -164,31 +164,64 @@ static int tm_save_auto(const char *npwr, const char *uid) {
     return r > 0 ? 1 : r;
 }
 
-// Puts one game's row back from a backup database, or zeroes it (bak == NULL).
+// Changes the console's trophy database where it is, inside one SQLite
+// transaction. The console keeps the file open, so it must never be swapped for
+// another copy. A copy of the earlier state is kept first. 0 = ok.
+static int tm_db_write(const char *uid, const char *bak, const char *sql, int need_change) {
+    char db[PATH_MAX];
+    snprintf(db, sizeof(db), "/user/home/%s/" TM_DB, uid);
+    mkdir(TM_ROOT, 0755);
+    if (!sql || trophy_copy(db, TM_ROOT "/tracker.bak") != 0) return -1;
+    sqlite3 *h = NULL;
+    int ok = sqlite3_open_v2(db, &h, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK;
+    if (ok) sqlite3_busy_timeout(h, 3000);
+    if (ok && bak) {
+        char *a = sqlite3_mprintf("ATTACH %Q AS bak", bak);
+        ok = a && sqlite3_exec(h, a, 0, 0, 0) == SQLITE_OK;
+        sqlite3_free(a);
+    }
+    ok = ok && sqlite3_exec(h, "BEGIN IMMEDIATE", 0, 0, 0) == SQLITE_OK;
+    ok = ok && sqlite3_exec(h, sql, 0, 0, 0) == SQLITE_OK && (!need_change || sqlite3_changes(h) > 0);
+    ok = ok && sqlite3_exec(h, "COMMIT", 0, 0, 0) == SQLITE_OK;
+    if (h) { if (!ok) sqlite3_exec(h, "ROLLBACK", 0, 0, 0); sqlite3_close(h); }
+    return ok ? 0 : -1;
+}
+
+// Puts one game's rows back from a backup database. With bak == NULL the game is
+// taken off the list until it is played again.
 static int tm_row(const char *uid, const char *npwr, int ps4, const char *bak) {
-    char db[PATH_MAX], tmp[PATH_MAX], key[48];
+    char db[PATH_MAX], key[48];
     snprintf(db, sizeof(db), "/user/home/%s/" TM_DB, uid);
     if (!file_exists(db)) return 0;
     if (tm_db_busy(uid)) return -1;
-    mkdir(TM_ROOT, 0755);
-    snprintf(tmp, sizeof(tmp), TM_ROOT "/tracker.work");
-    if (trophy_copy(db, tmp) != 0) return -1;
     snprintf(key, sizeof(key), "%s:%s", ps4 ? "10" : "20", npwr);
-    sqlite3 *h = NULL; int ok = sqlite3_open(tmp, &h) == SQLITE_OK;
-    char *sql = NULL;
-    if (ok && bak) {
-        sql = sqlite3_mprintf("ATTACH %Q AS bak; INSERT OR REPLACE INTO title_records "
-                              "SELECT * FROM bak.title_records WHERE titleid=%Q", bak, key);
-    } else if (ok) {
-        sql = sqlite3_mprintf("UPDATE title_records SET unlocked_platinum_num=0, unlocked_gold_num=0, "
-                              "unlocked_silver_num=0, unlocked_bronze_num=0, progress=0 WHERE titleid=%Q", key);
-    }
-    ok = ok && sql && sqlite3_exec(h, sql, 0, 0, 0) == SQLITE_OK;
+    char *sql = bak
+        ? sqlite3_mprintf("INSERT OR REPLACE INTO titles SELECT * FROM bak.titles WHERE titleid=%Q; "
+                          "INSERT OR REPLACE INTO title_records SELECT * FROM bak.title_records WHERE titleid=%Q", key, key)
+        : sqlite3_mprintf("DELETE FROM trophy_trackings WHERE titleid=%Q; "
+                          "DELETE FROM title_records WHERE titleid=%Q; "
+                          "DELETE FROM titles WHERE titleid=%Q", key, key, key);
+    int r = tm_db_write(uid, bak, sql, 0);
     sqlite3_free(sql);
-    if (h) sqlite3_close(h);
-    if (ok) ok = tm_put(tmp, db) == 0;
-    unlink(tmp);
-    return ok ? 0 : -1;
+    return r;
+}
+
+// Sets one game's earned counts and percentage (platinum is not part of the
+// percentage). list = "platinum,gold,silver,bronze".
+static const char *tm_count(const char *npwr, const char *uid, int ps4, const char *list) {
+    int p, g, s, b; char db[PATH_MAX], key[48];
+    if (sscanf(list, "%d,%d,%d,%d", &p, &g, &s, &b) != 4) return "bad counts";
+    snprintf(db, sizeof(db), "/user/home/%s/" TM_DB, uid);
+    if (!file_exists(db)) return "console trophy database not found";
+    if (tm_db_busy(uid)) return "the console is writing its trophy database, try again";
+    snprintf(key, sizeof(key), "%s:%s", ps4 ? "10" : "20", npwr);
+    char *sql = sqlite3_mprintf("UPDATE title_records SET unlocked_platinum_num=%d, unlocked_gold_num=%d, "
+        "unlocked_silver_num=%d, unlocked_bronze_num=%d, progress=IFNULL((SELECT (90*%d+30*%d+15*%d)*100/"
+        "NULLIF(90*gold_num+30*silver_num+15*bronze_num,0) FROM titles WHERE titles.titleid=%Q),0) WHERE titleid=%Q",
+        p, g, s, b, g, s, b, key, key);
+    int r = tm_db_write(uid, NULL, sql, 1);
+    sqlite3_free(sql);
+    return r ? "the console count was not changed" : NULL;
 }
 
 // PS5 trophy files name their owner (account id, profile id) once and are
@@ -318,6 +351,69 @@ static const char *tm_xfer4(const char *npwr, const char *uid, const char *dir) 
     return err;
 }
 
+// A set's definition folder. Reset removes it and keeps a copy here, which a
+// restore puts back: without it the set is not listed (PS5) or not complete.
+static void tm_confdir(char *out, size_t sz, const char *npwr, int ps4) {
+    snprintf(out, sz, ps4 ? "/user/trophy/conf/%s" : "/user/trophy2/nobackup/conf/%s", npwr);
+}
+
+// Copies the files of one folder into another, leaving existing ones alone when
+// keep is set. 0 = ok.
+static int tm_copydir(const char *from, const char *to, int keep) {
+    DIR *d = opendir(from); if (!d) return 0;
+    struct dirent *e; char src[PATH_MAX], dst[PATH_MAX]; struct stat st; int bad = 0;
+    while (!bad && (e = readdir(d))) {
+        snprintf(src, sizeof(src), "%s/%s", from, e->d_name);
+        if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        snprintf(dst, sizeof(dst), "%s/%s", to, e->d_name);
+        if (keep && file_exists(dst)) continue;
+        bad = trophy_copy(src, dst) != 0;
+    }
+    closedir(d);
+    return bad ? -1 : 0;
+}
+
+// back = 0 keeps a copy of the definitions, back = 1 restores what is missing.
+static int tm_conf(const char *npwr, int ps4, int back) {
+    char live[128], kept[128]; struct stat st;
+    tm_confdir(live, sizeof(live), npwr, ps4);
+    snprintf(kept, sizeof(kept), TM_ROOT "/conf/%s", npwr);
+    if (stat(back ? kept : live, &st) != 0) return 0;
+    if (back) { mkdir(live, 0770); chmod(live, 0770); return tm_copydir(kept, live, 1); }
+    mkdir(TM_ROOT, 0755); mkdir(TM_ROOT "/conf", 0700); mkdir(kept, 0700);
+    return tm_copydir(live, kept, 0);
+}
+
+static int tm_remove_conf(const char *npwr, int ps4) {
+    char live[128], p[PATH_MAX];
+    tm_confdir(live, sizeof(live), npwr, ps4);
+    DIR *d = opendir(live); if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof(p), "%s/%s", live, e->d_name);
+        unlink(p);
+    }
+    closedir(d);
+    return rmdir(live);
+}
+
+// PS5 lists are built from the definitions, so they stay while another profile
+// still has trophy files for the set.
+static int tm_others_have(const char *npwr, const char *uid) {
+    char f[4][128], p[PATH_MAX]; int n = tm_files(npwr, 0, f), found = 0;
+    DIR *home = opendir("/user/home"); struct dirent *e;
+    while (home && !found && (e = readdir(home))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, uid)) continue;
+        for (int i = 0; i < n; i++) {
+            snprintf(p, sizeof(p), "/user/home/%s/%s", e->d_name, f[i]);
+            found |= file_exists(p);
+        }
+    }
+    if (home) closedir(home);
+    return found;
+}
+
 static const char *tm_restore(const char *npwr, const char *uid, int ps4, const char *name) {
     char dir[PATH_MAX], src[PATH_MAX], dst[PATH_MAX], flat[128], f[4][128];
     tm_bakdir(dir, sizeof(dir), npwr, uid, name);
@@ -359,6 +455,7 @@ static const char *tm_restore(const char *npwr, const char *uid, int ps4, const 
             if (bad) return "a file could not be written";
         } else if (tm_put(src, dst) != 0) return "a file could not be written";
     }
+    if (tm_conf(npwr, ps4, 1)) return "files restored, trophy definitions not written";
     snprintf(src, sizeof(src), "%s/tracker.db", dir);
     if (file_exists(src) && tm_row(uid, npwr, ps4, src) != 0) return "files restored, console count not written";
     return NULL;
@@ -402,15 +499,22 @@ static size_t tm_all_backups(char *out, size_t cap) {
     return o;
 }
 
-static const char *tm_reset(const char *npwr, const char *uid) {   // PS5 only
+// force: the person agreed to reset damaged files that can not be backed up first
+static const char *tm_reset(const char *npwr, const char *uid, int ps4, int force) {
     char dst[PATH_MAX], f[4][128];
-    if (tm_save(npwr, uid, 0, "original") < 0) return "could not keep the original state";
-    int n = tm_files(npwr, 0, f);
+    if (tm_save(npwr, uid, ps4, "original") < 0 && !force) return "could not keep the original state";
+    int n = tm_files(npwr, ps4, f);
     for (int i = 0; i < n; i++) {
         snprintf(dst, sizeof(dst), "/user/home/%s/%s", uid, f[i]);
         if (unlink(dst) != 0 && errno != ENOENT) return "a file could not be deleted";
     }
-    return tm_row(uid, npwr, 0, NULL) ? "files reset, console count not written" : NULL;
+    // the definitions go too, so the game starts the set over like a new one
+    // (a PS4 folder left without its save files crashes the game)
+    if (ps4 || !tm_others_have(npwr, uid)) {
+        if (tm_conf(npwr, ps4, 0) && !force) return "could not keep the trophy definitions";
+        if (tm_remove_conf(npwr, ps4)) return "the trophy definitions could not be removed";
+    }
+    return tm_row(uid, npwr, ps4, NULL) ? "files reset, console count not written" : NULL;
 }
 
 // PS5 lock: undo exactly what an unlock writes (the trophy's row, its group and
@@ -480,10 +584,6 @@ static const char *tm_lock(const char *npwr, const char *uid, const char *list) 
     // the console's count
     snprintf(path, sizeof(path), "/user/home/%s/" TM_DB, uid);
     if (!file_exists(path)) return NULL;
-    mkdir(TM_ROOT, 0755);
-    snprintf(tmp, sizeof(tmp), TM_ROOT "/tracker.work");
-    sqlite3 *h = NULL;
-    ok = trophy_copy(path, tmp) == 0 && sqlite3_open(tmp, &h) == SQLITE_OK;
     char *sql = sqlite3_mprintf(
         "UPDATE title_records SET unlocked_platinum_num=MAX(0,unlocked_platinum_num-%d), "
         "unlocked_gold_num=MAX(0,unlocked_gold_num-%d), unlocked_silver_num=MAX(0,unlocked_silver_num-%d), "
@@ -491,11 +591,8 @@ static const char *tm_lock(const char *npwr, const char *uid, const char *list) 
         "UPDATE title_records SET progress=IFNULL((unlocked_gold_num*90+unlocked_silver_num*30+unlocked_bronze_num*15)*100/"
         "(SELECT gold_num*90+silver_num*30+bronze_num*15 FROM titles t WHERE t.titleid=title_records.titleid),0) "
         "WHERE titleid='20:%q'", n[0], n[1], n[2], n[3], npwr, npwr);
-    ok = ok && sql && sqlite3_exec(h, sql, 0, 0, 0) == SQLITE_OK;
+    ok = !tm_db_busy(uid) && tm_db_write(uid, NULL, sql, 0) == 0;
     sqlite3_free(sql);
-    if (h) sqlite3_close(h);
-    if (ok) ok = tm_put(tmp, path) == 0;
-    unlink(tmp);
     return ok ? NULL : "trophies locked, console count not written";
 }
 
@@ -534,6 +631,39 @@ static void tm_ps4_name(const char *npwr, char *out, size_t sz) {
     closedir(d);
 }
 
+// A profile's name, also for one with no PS5 trophies to read it from.
+static int tm_user_name(const char *uid, char *out, size_t sz) {
+    static int started = 0;
+    if (!started) { started = 1; wdg_fn_call((void *)sceUserServiceInitialize, NULL, NULL, NULL, NULL, 10000); }
+    memset(out, 0, sz);
+    unsigned long n = strtoul(uid, NULL, 16);
+    if (n) wdg_fn_call((void *)sceUserServiceGetUserName, (void *)(intptr_t)n, out, (void *)(uintptr_t)(sz - 1), NULL, 5000);
+    if (!out[0]) {   // a profile that is not signed in
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "/user/home/%s/username.dat", uid);
+        FILE *f = fopen(path, "rb");
+        if (f) { size_t got = fread(out, 1, sz - 1, f); out[got] = 0; fclose(f); }
+    }
+    return out[0] != 0;
+}
+
+extern int sceRegMgrGetStr(int key, char *val, size_t size);
+extern int sceRegMgrGetBin(int key, void *val, size_t size);
+
+// The account id in the console's account slot of that name, as hex; with
+// swap set, the bytes are written in reverse.
+static int tm_slot_account(const char *name, int swap, char out[17]) {
+    for (int slot = 0; slot < 16; slot++) {
+        char n[64] = { 0 }; uint8_t id[8] = { 0 }; uint64_t any = 0;
+        if (sceRegMgrGetStr(125829632 + slot * 65536, n, 32) || strcmp(n, name)) continue;
+        if (sceRegMgrGetBin(125830400 + slot * 65536, id, sizeof(id))) return 0;
+        memcpy(&any, id, 8);
+        for (int i = 0; i < 8; i++) snprintf(out + i * 2, 3, "%02x", id[swap ? 7 - i : i]);
+        return any != 0;
+    }
+    return 0;
+}
+
 // Profiles, console records and installed games, as JSON.
 static size_t tm_records(uint8_t *b, size_t cap) {
     size_t o = 0; int first = 1;
@@ -543,7 +673,31 @@ static size_t tm_records(uint8_t *b, size_t cap) {
         if (e->d_name[0] == '.') continue;
         TM_ADD("%s", first ? "" : ","); TM_STR(e->d_name); first = 0;
     }
-    TM_ADD("],\"rows\":["); first = 1;
+    TM_ADD("],\"names\":{"); first = 1;
+    if (home) rewinddir(home);
+    while (home && (e = readdir(home))) {
+        if (e->d_name[0] == '.') continue;
+        char name[64];
+        if (!tm_user_name(e->d_name, name, sizeof(name))) continue;
+        TM_ADD("%s", first ? "" : ","); TM_STR(e->d_name); TM_ADD(":"); TM_STR(name); first = 0;
+    }
+    // for profiles with no PS5 trophy file to read it from; a profile that has
+    // one shows which way round the console's bytes go
+    int swap = 0;
+    if (home) rewinddir(home);
+    while (home && (e = readdir(home))) {
+        char name[64], file[17], reg[17];
+        if (e->d_name[0] == '.' || !tm_account(e->d_name, file) || !tm_user_name(e->d_name, name, sizeof(name))) continue;
+        if (tm_slot_account(name, 1, reg) && !strcmp(reg, file)) swap = 1;
+    }
+    TM_ADD("},\"accounts\":{"); first = 1;
+    if (home) rewinddir(home);
+    while (home && (e = readdir(home))) {
+        char name[64], acc[17];
+        if (e->d_name[0] == '.' || !tm_user_name(e->d_name, name, sizeof(name)) || !tm_slot_account(name, swap, acc)) continue;
+        TM_ADD("%s", first ? "" : ","); TM_STR(e->d_name); TM_ADD(":"); TM_STR(acc); first = 0;
+    }
+    TM_ADD("},\"rows\":["); first = 1;
     if (home) rewinddir(home);
     while (home && (e = readdir(home))) {
         if (e->d_name[0] == '.') continue;
@@ -627,6 +781,69 @@ static size_t tm_records(uint8_t *b, size_t cap) {
     }
     TM_ADD("}}");
     return o;
+}
+
+// Browser fullscreen. The layout only changes for a browser opened afterwards, so: go to the
+// home screen, run the patch through the ELF loader, then reopen the page.
+#include "fullscreen_blob.h"
+int sceKernelLoadStartModule(const char *, size_t, const void *, uint32_t, void *, int *);
+int sceSystemServiceLaunchWebBrowser(const char *, void *);
+static int g_full_busy;
+
+static void tm_go_home(void) {
+    struct { uint32_t size; int user; } param = { sizeof(param), 0 };
+    int priority = 256;
+    sceUserServiceInitialize(&priority);
+    int mod = sceKernelLoadStartModule("/system_ex/common_ex/lib/libSceShellUIUtil.sprx", 0, NULL, 0, NULL, NULL);
+    if (mod < 0) return;
+    int (*init)(void) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)mod, "sceShellUIUtilInitialize");
+    int (*launch)(const char *, void *) = (void *)kernel_dynlib_dlsym(-1, (uint32_t)mod, "sceShellUIUtilLaunchByUri");
+    if (!init || !launch || init() < 0 || sceUserServiceGetForegroundUser(&param.user) < 0) return;
+    launch("pshomeui:navigateToHome?bootCondition=psButton", &param);
+}
+
+static void *tm_full_thread(void *arg) {
+    int restore = arg != NULL, port = 2727, ran = 0;
+    // every step and the patch's own output, for when it does not work
+    FILE *log = fopen("/data/trophy_manager/state/fullscreen.log", "w");
+    if (log) { fprintf(log, "%s, firmware 0x%08x\n", restore ? "restore" : "fullscreen", kernel_get_fw_version()); fflush(log); }
+    usleep(250000);   // let the reply reach the page first
+    tm_go_home();
+    usleep(1000000);
+    const unsigned char *elf = restore ? g_full1 : g_full0;
+    size_t len = restore ? sizeof(g_full1) : sizeof(g_full0), sent = 0;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET; a.sin_port = htons(9021); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int up = s >= 0 && !connect(s, (struct sockaddr *)&a, sizeof(a));
+    if (log) { fprintf(log, "ELF loader on 9021: %s (errno %d)\n", up ? "connected" : "no connection", up ? 0 : errno); fflush(log); }
+    if (up) {
+        while (sent < len) {
+            ssize_t w = send(s, elf + sent, len - sent, 0);
+            if (w <= 0) break;
+            sent += (size_t)w;
+        }
+        ran = sent == len;
+        shutdown(s, SHUT_WR);
+        // the loader closes the connection when the patch exits
+        struct timeval tv = { 60, 0 };
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (log) { fprintf(log, "sent %zu of %zu bytes, patch output:\n", sent, len); fflush(log); }
+        char out[512]; ssize_t got;
+        while ((got = recv(s, out, sizeof(out), 0)) > 0)
+            if (log) { fwrite(out, 1, (size_t)got, log); fflush(log); }
+        if (log) fprintf(log, "\nloader closed (%s)\n", got ? strerror(errno) : "done");
+    }
+    if (s >= 0) close(s);
+    if (!ran) send_notification("Fullscreen needs the ELF loader on port 9021");
+    FILE *f = fopen("/data/trophy_manager/state/webport.txt", "r");
+    if (f) { if (fscanf(f, "%d", &port) != 1) port = 2727; fclose(f); }
+    char url[48];
+    snprintf(url, sizeof(url), "http://127.0.0.1:%d/", port);
+    int opened = sceSystemServiceLaunchWebBrowser(url, NULL);
+    if (log) { fprintf(log, "reopen %s: 0x%08x\n", url, opened); fclose(log); }
+    g_full_busy = 0;
+    return NULL;
 }
 
 static void tm_reply(int cs, int code, int rtype, const void *body, size_t len, const char *type) {
@@ -747,6 +964,23 @@ static void web_serve_one(int cs) {
         if (!pthread_create(&t, NULL, tm_stop_thread, NULL)) pthread_detach(t);
         goto done;
     }
+    if (!strcmp(target, "/full")) {
+        char r[4] = "";
+        tm_arg(q, "r", r, sizeof(r));
+        pthread_t t;
+        tm_text(cs, NULL);
+        if (!g_full_busy) {
+            g_full_busy = 1;
+            if (!pthread_create(&t, NULL, tm_full_thread, r[0] == '1' ? (void *)1 : NULL)) pthread_detach(t);
+            else g_full_busy = 0;
+        }
+        goto done;
+    }
+    if (!strcmp(target, "/now")) {   // the console's clock, seconds since 1970
+        char t[24]; int l = snprintf(t, sizeof(t), "%lld", (long long)time(NULL));
+        tm_reply(cs, 200, 0, t, l, "text/plain");
+        goto done;
+    }
     if (!strcmp(target, "/allbackups")) {
         tm_reply(cs, 200, 0, out, tm_all_backups((char *)out, 60000), "text/plain");
         goto done;
@@ -760,6 +994,10 @@ static void web_serve_one(int cs) {
         size_t got = fp ? fread(out, 1, TM_MAX, fp) : 0;
         if (fp) fclose(fp);
         tm_reply(cs, got ? 200 : 404, 0, out, got, "application/octet-stream");
+        goto done;
+    }
+    if (!strcmp(target, "/conf")) {
+        tm_text(cs, tm_conf(npwr, ps4, 1) ? "trophy definitions not written" : NULL);
         goto done;
     }
     if (strlen(uid) != 8 || strspn(uid, "0123456789abcdefABCDEF") != 8) goto done;
@@ -787,8 +1025,19 @@ static void web_serve_one(int cs) {
         char list[1200];
         snprintf(list, sizeof(list), "%.*s", (int)(len < sizeof(list) ? len : sizeof(list) - 1), (const char *)data);
         tm_text(cs, tm_lock(npwr, uid, list));
+    } else if (!strcmp(target, "/count")) {
+        char list[48] = ""; tm_arg(q, "c", list, sizeof(list));
+        tm_text(cs, tm_count(npwr, uid, ps4, list));
+    } else if (!strcmp(target, "/row") && name[0]) {
+        // one game's entry, taken from a database uploaded to that backup folder
+        char p[PATH_MAX];
+        tm_bakdir(p, sizeof(p), npwr, uid, name);
+        strncat(p, "/tracker.db", sizeof(p) - strlen(p) - 1);
+        tm_text(cs, !file_exists(p) || tm_row(uid, npwr, ps4, p) ? "console count not written" : NULL);
     } else if (!strcmp(target, "/reset")) {
-        tm_text(cs, tm_reset(npwr, uid));
+        char force[4] = "";
+        tm_arg(q, "x", force, sizeof(force));
+        tm_text(cs, tm_reset(npwr, uid, ps4, force[0] == '1'));
     } else if (!strcmp(target, "/backups")) {
         char dir[PATH_MAX]; size_t o = 0;
         tm_bakdir(dir, sizeof(dir), npwr, uid, NULL);

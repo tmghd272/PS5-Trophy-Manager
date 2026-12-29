@@ -32,6 +32,19 @@ public partial class MainWindow
         finally { _libraryOpen = false; }
     }
 
+    // The same window, showing only the selected game and profile.
+    private async void ManageBackups_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_libraryOpen || Selected() is not { } set) return;
+        _libraryOpen = true;
+        try
+        {
+            while (await PickBackupActionAsync(set) is { } action)
+                await Run(action.Do, needsConnection: action.NeedsConsole);
+        }
+        finally { _libraryOpen = false; }
+    }
+
     private sealed record BackupAction(Func<Task> Do, bool NeedsConsole);
 
     private List<Saved> PcBackups()
@@ -80,12 +93,12 @@ public partial class MainWindow
         return list;
     }
 
-    private async Task<BackupAction?> PickBackupActionAsync()
+    private async Task<BackupAction?> PickBackupActionAsync(PS5TrophySet? only = null)
     {
         var rows = new StackPanel { Spacing = 10, Margin = new Avalonia.Thickness(16, 0, 16, 16) };
         var dialog = new Window
         {
-            Title = "Backup Library", Width = 720, Height = 640,
+            Title = only == null ? "Backup Library" : "Saved backups: " + only.GameName, Width = 720, Height = 640,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         Button Act(string label, Func<Task> run, bool console)
@@ -128,6 +141,7 @@ public partial class MainWindow
         // One card per game and profile, one line per backup.
         void Section(string title, List<Saved> list)
         {
+            if (only != null) list = list.Where(b => b.Npwr == only.NpCommunicationId && b.User == only.UserId).ToList();
             rows.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), FontSize = 12, Opacity = 0.6, FontWeight = Avalonia.Media.FontWeight.Bold, Margin = new Avalonia.Thickness(0, 8, 0, 0) });
             if (list.Count == 0) rows.Children.Add(new TextBlock { Text = "No backups", Opacity = 0.6 });
             foreach (var group in list.GroupBy(b => (b.Npwr, b.User)).OrderBy(g => g.First().Game, StringComparer.OrdinalIgnoreCase))
@@ -190,7 +204,7 @@ public partial class MainWindow
                 ? s : _sets.FirstOrDefault(x => x.NpCommunicationId == b.Npwr && x.UserId == b.User);
             if (set == null)
             {
-                set = new PS5TrophySet { NpCommunicationId = b.Npwr, UserId = b.User, GameName = b.Game };
+                set = new PS5TrophySet { NpCommunicationId = b.Npwr, UserId = b.User, GameName = b.Game, NoData = true };
                 if (b.Ps4) _ps4.Add(set);
             }
             await RestoreAsync(set, b.Zip, $"Restore the {b.When} backup of {b.Game}? A running game is closed.", asked);

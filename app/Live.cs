@@ -13,6 +13,8 @@ public partial class MainWindow
     private readonly Dictionary<string, Dictionary<int, LiveTrophy>> _live = new();
     private readonly HashSet<string> _asked = new(), _askedStored = new();
 
+    private static string LiveKey(PS5TrophySet set) => set.UserId + "_" + set.NpCommunicationId;
+
     private static string Who(PS5TrophySet set) => "#" + set.UserId;
 
     private async Task ReadLiveAsync(PS5TrophySet set)
@@ -35,8 +37,33 @@ public partial class MainWindow
         await ShowLiveAsync(set, reply);
     }
 
+    private readonly HashSet<string> _reading = new(), _readFailed = new();
+
+    // New dates also go into the kept PS4 read, so a refresh does not bring the old ones back.
+    private void RememberDates(PS5TrophySet set, IEnumerable<PS5Trophy> changed)
+    {
+        if (!_live.TryGetValue(LiveKey(set), out var live)) return;
+        foreach (var t in changed)
+            if (live.TryGetValue(t.Id, out var old)) live[t.Id] = old with { When = t.UnlockedTime };
+        if (File.Exists(CachePath(set))) File.Delete(CachePath(set));
+    }
+
     // Names and states for a PS4 game that isn't running, read by the console's system calls.
     private async Task ReadStoredAsync(PS5TrophySet set)
+    {
+        _reading.Add(LiveKey(set));
+        _readFailed.Remove(LiveKey(set));
+        ApplyRunning();
+        try { await ReadStoredNowAsync(set); }
+        catch (Exception ex) { Log($"{set.GameName} not read: {ex.Message}"); _readFailed.Add(LiveKey(set)); }
+        finally
+        {
+            _reading.Remove(LiveKey(set));
+            ApplyRunning();
+        }
+    }
+
+    private async Task ReadStoredNowAsync(PS5TrophySet set)
     {
         try
         {
@@ -45,7 +72,7 @@ public partial class MainWindow
         catch (Exception ex) { Log($"Saved names not read: {ex.Message}"); }
         var (ok, reply) = await _ps5.TrophyUnlockAsync($"probe:ps4sysread:{set.NpCommunicationId}{Who(set)}");
         if (reply.StartsWith("pid=")) { Log("Load ps5_trophy_server.elf on the PS5 to read PS4 trophies"); return; }
-        if (!ok || !reply.StartsWith("NPLIST\n")) { Log($"{set.GameName} not read: {reply}"); return; }
+        if (!ok || !reply.StartsWith("NPLIST\n")) { Log($"{set.GameName} not read: {reply}"); _readFailed.Add(LiveKey(set)); return; }
         await ShowLiveAsync(set, reply);
     }
 
@@ -56,13 +83,15 @@ public partial class MainWindow
     private async Task ShowLiveAsync(PS5TrophySet set, string reply, bool cached = false)
     {
         var live = new Dictionary<int, LiveTrophy>();
+        var names = reply.Split('\n').Select(l => l.Split('|')).Where(p => p.Length == 3 && p[0] == "G")
+            .GroupBy(p => p[1]).ToDictionary(g => g.Key, g => g.First()[2]);
         foreach (var line in reply.Split('\n'))
         {
             if (line.StartsWith("D|")) { if (!cached) Log($"PS4 state check: {line[2..]}"); continue; }
             var p = line.Split('|');
             if (p.Length < 8 || p[0] != "T" || !int.TryParse(p[1], out int id)) continue;
             var grade = p[3] switch { "1" => "P", "2" => "G", "3" => "S", "4" => "B", _ => "" };
-            var group = p[5] is "-1" ? "default" : p[5];
+            var group = p[5] is "-1" ? "default" : names.GetValueOrDefault(p[5], p[5]);
             var name = p[6].Length > 0 ? p[6] : "Hidden trophy";
             // unlock time: microseconds since year 1, UTC
             DateTime? when = p[2] == "1" && p.Length > 8 && long.TryParse(p[8], out long us) && us > 0 && us <= DateTime.MaxValue.Ticks / 10
@@ -72,7 +101,7 @@ public partial class MainWindow
             bool all = set.ConsoleTotal > 0 && set.ConsoleEarned == set.ConsoleTotal, none = set.ConsoleEarned == 0;
             live[id] = new LiveTrophy(!refused || all || none, refused ? all : p[2] != "0", grade, p[4] != "0", group, name, p[7], when);
         }
-        _live[set.NpCommunicationId] = live;
+        _live[LiveKey(set)] = live;
         if (cached) { ApplyLive(set); return; }
         try
         {
@@ -123,7 +152,7 @@ public partial class MainWindow
 
     private void ApplyLive(PS5TrophySet set)
     {
-        if (!_live.TryGetValue(set.NpCommunicationId, out var live)) return;
+        if (!_live.TryGetValue(LiveKey(set), out var live)) return;
         var rows = set.Trophies.Select(old => !live.TryGetValue(old.Id, out var t) ? old : new PS5Trophy
         {
             Id = old.Id, Icon = old.Icon, Picked = old.Picked, Grade = t.Grade,
@@ -134,12 +163,12 @@ public partial class MainWindow
         }).ToList();
         set.Trophies.Clear();
         set.Trophies.AddRange(rows);
+        if (set.ConsoleTotal == 0) set.ConsoleTotal = rows.Count;
         if (rows.All(t => t.StateKnown))
             set.ConsoleEarned = rows.Count(t => t.IsUnlocked);     // the console's offline record
         set.RefreshProgress();
         if (!ReferenceEquals(SetList.SelectedItem, set)) return;
-        TrophyList.ItemsSource = null;
-        TrophyList.ItemsSource = Matching(set.Trophies);
+        Reshow(set);
         ApplyRunning();
     }
 }
