@@ -1,3 +1,4 @@
+using Avalonia.Input;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -27,7 +28,21 @@ public partial class MainWindow : Window
         Storage.Prepare();
         try { IpBox.Text = File.ReadAllText(_ipFile); } catch { }
         StartRunningWatch();
+        IpBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            await StartConnectAsync();
+        };
     }
+
+    // set by a successful connect, cleared by Disconnect: while set, a lost
+    // connection is opened again as soon as the payload answers
+    private bool _wantConnected;
+    private string _connectedIp = "";
+    private string? _reselect;
+    private int _missed;
+    private int _attempt, _attempts, _drops;    // _attempt: the connect in progress, 0 when none
 
     private void LogToggle_Click(object? sender, RoutedEventArgs e)
     {
@@ -60,9 +75,9 @@ public partial class MainWindow : Window
 
     private void Log(string text)
     {
-        LogBox.Text = $"{LogBox.Text}{DateTime.Now:HH:mm:ss}  {text}\n";
+        LogBox.Text = $"{LogBox.Text}{DateTime.Now.ToString("h:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture)}  {text}\n";
         LogBox.CaretIndex = LogBox.Text.Length;
-        try { File.AppendAllText(Storage.LogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {text}{Environment.NewLine}"); } catch { }
+        try { File.AppendAllText(Storage.LogFile, $"{DateTime.Now.ToString("yyyy-MM-dd h:mm:ss tt", System.Globalization.CultureInfo.InvariantCulture)}  {text}{Environment.NewLine}"); } catch { }
     }
 
     // One operation at a time; every failure ends up in the log.
@@ -71,7 +86,9 @@ public partial class MainWindow : Window
         if (_busy) { Log("Busy, wait for the current task"); return; }
         if (needsConnection && !_ps5.IsConnected) { Log("Not connected"); return; }
         _busy = true;
+        int drops = _drops;
         try { await action(); }
+        catch (Exception) when (drops != _drops) { }   // cut off by Disconnect, not a failure
         catch (Exception ex) { Log($"Error: {ex.Message}"); }
         finally { _busy = false; ShowConnection(); ApplyRunning(); }   // buttons follow what changed
     }
@@ -79,19 +96,44 @@ public partial class MainWindow : Window
     private void ShowConnection()
     {
         bool on = _ps5.IsConnected;
-        ConnectionText.Text = on ? "Connected" : "Disconnected";
-        ConnectionText.Foreground = Avalonia.Media.Brush.Parse(on ? "#4CC06A" : "#E05A5A");
-        ConnectButton.Content = on ? "Disconnect" : "Connect";
+        bool connecting = !on && _attempt != 0;
+        bool waiting = !on && (connecting || _wantConnected);
+        ConnectionText.Text = on ? "Connected" : connecting ? "Connecting..." : waiting ? "Reconnecting..." : "Disconnected";
+        ConnectionText.Foreground = Avalonia.Media.Brush.Parse(on ? "#4CC06A" : waiting ? "#E0A64A" : "#E05A5A");
+        ConnectButton.Content = on || waiting ? "Disconnect" : "Connect";
     }
 
     // The button does what its label says, even while another task is running.
     private async void Connect_Click(object? sender, RoutedEventArgs e)
     {
         if (ConnectButton.Content as string == "Disconnect") { DisconnectNow(); return; }
+        await StartConnectAsync();
+    }
+
+    // A click is never dropped: it waits for work left over from the old connection.
+    private async Task StartConnectAsync()
+    {
+        if (_attempt != 0) return;
+        if (_busy && _ps5.IsConnected) { Log("Busy, wait for the current task"); return; }
+        int attempt = _attempt = ++_attempts;
+        ShowConnection();
+        while (_busy && attempt == _attempt) await Task.Delay(50);
+        if (attempt != _attempt) return;    // cancelled
         await Run(ConnectAndLoadAsync, needsConnection: false);
+        if (attempt == _attempt) { _attempt = 0; ShowConnection(); }
     }
 
     private void DisconnectNow()
+    {
+        _drops++;
+        _attempt = 0;
+        _wantConnected = false;
+        _reselect = null;
+        ClearConnection();
+        Log("Disconnected");
+    }
+
+    private void ClearConnection()
     {
         _generation++;
         _ps5.Disconnect();
@@ -105,7 +147,35 @@ public partial class MainWindow : Window
         PlatformTag.IsVisible = false;
         LaunchButton.IsVisible = ExitButton.IsVisible = false;
         ShowConnection();
-        Log("Disconnected");
+        ApplyRunning();
+    }
+
+    // Runs on the watch timer: notices a payload that went away and comes back.
+    private async Task WatchConnectionAsync()
+    {
+        if (!_wantConnected) return;
+        if (_ps5.IsConnected)
+        {
+            if (await PS5Protocol.AliveAsync(_connectedIp, _port)) { _missed = 0; return; }
+            // three misses in a row, so one slow answer does not drop the list
+            if (++_missed < 3 || _busy || !_wantConnected) return;
+            if (SetList.SelectedItem is PS5TrophySet open) _reselect = LiveKey(open);
+            ClearConnection();
+            Log("Connection lost, waiting for the PS5");
+            return;
+        }
+        if (!await PS5Protocol.AliveAsync(_connectedIp, _port) || _busy || !_wantConnected) return;
+        _missed = 0;
+        await Run(async () =>
+        {
+            if (!await _ps5.ConnectAsync(_connectedIp, _port)) return;
+            if (!_wantConnected) { _ps5.Disconnect(); return; }
+            _port = _ps5.Port;
+            ShowConnection();
+            Log("Reconnected");
+            await LoadSetsAsync();
+            SetList.SelectedItem = _sets.FirstOrDefault(s => LiveKey(s) == _reselect);
+        }, needsConnection: false);
     }
 
     private async Task ConnectAndLoadAsync()
@@ -114,9 +184,13 @@ public partial class MainWindow : Window
         if (ip.Length == 0) { Log("Enter the PS5 IP address"); return; }
         int generation = ++_generation;
         _ps5.Disconnect();
-        if (!await _ps5.ConnectAsync(ip, _port)) { Log($"Connection failed. {_ps5.LastError}"); return; }
+        bool ok = await _ps5.ConnectAsync(ip, _port);
         if (generation != _generation) { _ps5.Disconnect(); return; }
+        if (!ok) { Log($"Connection failed. {_ps5.LastError}"); return; }
         _port = _ps5.Port;
+        _wantConnected = true;
+        _connectedIp = ip;
+        _missed = 0;
         try { Directory.CreateDirectory(Path.GetDirectoryName(_ipFile)!); File.WriteAllText(_ipFile, ip); } catch { }
         ShowConnection();
         await LoadSetsAsync();
@@ -149,13 +223,21 @@ public partial class MainWindow : Window
         Log("Loading trophies...");
         var sets = await _ps5.GetTrophyListAsync();
         if (generation != _generation) return;
-        foreach (var set in sets)
+        // off the UI thread, so the window keeps answering clicks while it reads
+        var unread = await Task.Run(() =>
         {
-            // one damaged game must not stop the whole list
-            try { TrophyParser.ParseTrophySet(set); }
-            catch (Exception ex) { Log($"{set.NpCommunicationId} not read: {ex.Message}"); }
-            if (set.GameName.Length == 0) set.GameName = set.NpCommunicationId;
-        }
+            var failed = new List<string>();
+            foreach (var set in sets)
+            {
+                // one damaged game must not stop the whole list
+                try { TrophyParser.ParseTrophySet(set); }
+                catch (Exception ex) { failed.Add($"{set.NpCommunicationId} not read: {ex.Message}"); }
+                if (set.GameName.Length == 0) set.GameName = set.NpCommunicationId;
+            }
+            return failed;
+        });
+        if (generation != _generation) return;
+        foreach (var line in unread) Log(line);
         _ps4.Clear();
         _running.Clear();
         _installed.Clear();
@@ -232,6 +314,23 @@ public partial class MainWindow : Window
         if (set == null) TitleText.Text = "Select a game";
         ApplyRunning();
         if (set != null && !ps4 && set.Trophies.Any(t => t.Icon == null)) _ = LoadTrophyIconsAsync(set);
+        if (set != null && !ps4) _ = LoadProgressAsync(set);
+    }
+
+    private async Task LoadProgressAsync(PS5TrophySet set)
+    {
+        if (set.UserId.Length == 0) return;
+        try
+        {
+            var text = System.Text.Encoding.ASCII.GetString(await WebAsync($"/progress?n={set.NpCommunicationId}&u={set.UserId}&p=5"));
+            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var p = line.Split(' ');
+                if (p.Length == 3 && int.TryParse(p[0], out var id) && long.TryParse(p[1], out var got) && long.TryParse(p[2], out var of))
+                    set.Trophies.FirstOrDefault(t => t.Id == id)?.SetProgress(got, of);
+            }
+        }
+        catch { }   // the list is complete without it
     }
 
     // Icons use their own connection so commands stay responsive.

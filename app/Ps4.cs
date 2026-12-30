@@ -113,6 +113,10 @@ public partial class MainWindow
         {
             if (problem != null) Log(problem);
             foreach (var row in rows) row.Icon = Png(files, $"TROP{row.Id:000}.PNG");
+            set.InFile.Clear();
+            foreach (var key in files.Keys)
+                if (key.Length == 11 && key.StartsWith("TROP") && key.EndsWith(".PNG") && int.TryParse(key.AsSpan(4, 3), out var id))
+                    set.InFile.Add(id);
             set.Trophies.Clear();
             set.Trophies.AddRange(rows);
             ApplyLive(set);

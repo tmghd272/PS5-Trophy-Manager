@@ -59,7 +59,7 @@ public partial class MainWindow
                 if (zip.GetEntry("manifest.json") is not { } entry) continue;
                 using var stream = entry.Open();
                 var m = JsonSerializer.Deserialize<Manifest>(stream)!;
-                var when = path.EndsWith("_original.zip") ? "Original" : File.GetLastWriteTime(path).ToString("g");
+                var when = path.EndsWith("_original.zip") ? "Original" : File.GetLastWriteTime(path).ToString("MM/dd/yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
                 list.Add(new Saved(m.Game, m.Npwr, m.User, BackupAccount(zip, m) ?? "", m.Ps4, when, path, null));
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
@@ -85,7 +85,7 @@ public partial class MainWindow
                 var game = known?.GameName ?? (p[5].Length > 0 ? p[5] : p[0]);
                 var when = p[3] == "original" ? "Original"
                     : p[3] == "auto" ? "Automatic"
-                    : DateTime.TryParseExact(p[3], "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var t) ? t.ToString("g") : p[3];
+                    : DateTime.TryParseExact(p[3], "yyyyMMdd-HHmmss", null, System.Globalization.DateTimeStyles.None, out var t) ? t.ToString("MM/dd/yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture) : p[3];
                 list.Add(new Saved(game, p[0], p[1], p[2], p[4] == "1", when, null, p[3]));
             }
         }

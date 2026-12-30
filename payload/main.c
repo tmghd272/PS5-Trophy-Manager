@@ -5116,6 +5116,8 @@ static void trp_write_date5(client_session_t *session, const char *arg, uint64_t
     send_response(session->sock, RESP_DATA, msg, (uint32_t)strlen(msg));
 }
 
+static int tm_states4(uint32_t user, const char *npwr, int8_t *state, uint64_t *when);   // webpanel.h
+
 static void ps4_system(client_session_t *session, const char *arg, int unlock, uint32_t who) {
     char *out = NULL; int on = 0;
     char set[33] = "", err[256] = "", msg[256] = "", cand[256];
@@ -5127,6 +5129,10 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
     memcpy(set, arg, 12);
     if (strcmp(colon + 1, "all")) want = atoi(colon + 1);
     if (want > 127) { send_error(session->sock, "bad trophy id"); return; }
+
+    // read before attaching to any process
+    int8_t file_state[128]; uint64_t file_when[128];
+    int from_file = unlock == 2 && !tm_states4(who, set, file_state, file_when);
 
     static const uint8_t caps_all[16] = {
         0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff };
@@ -5231,8 +5237,10 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
                 }
                 ps4_clean(d.name, sizeof(d.name)); ps4_clean(d.desc, sizeof(d.desc));
                 if (d.group >= 0 && d.group < 100) seen[d.group] = 1;
+                int state = (int32_t)drc ? -1 : data[4] != 0;
+                if (from_file && id < 128 && file_state[id] >= 0) { state = file_state[id]; tick = file_when[id]; }
                 on += snprintf(out + on, PS4_LIST_MAX - on, "T|%d|%d|%d|%d|%d|%s|%s|%llu\n",
-                               id, (int32_t)drc ? -1 : data[4] != 0, d.grade, d.hidden != 0, d.group, d.name, d.desc,
+                               id, state, d.grade, d.hidden != 0, d.group, d.name, d.desc,
                                (unsigned long long)tick);
                 got++;
             }
@@ -5241,11 +5249,11 @@ static void ps4_system(client_session_t *session, const char *arg, int unlock, u
             clock_gettime(CLOCK_MONOTONIC, &t2);
             if (out && got && on < PS4_LIST_MAX - 200)
                 on += snprintf(out + on, PS4_LIST_MAX - on,
-                               "D|read via pid %d: setup %ld ms, total %ld ms, %d trophies, %d states refused (0x%x)\n",
+                               "D|read via pid %d: setup %ld ms, total %ld ms, %d trophies, %d states refused (0x%x), states from %s\n",
                                (int)pid,
                                (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000),
                                (long)((t2.tv_sec - t0.tv_sec) * 1000 + (t2.tv_nsec - t0.tv_nsec) / 1000000),
-                               got, failed, data_rc);
+                               got, failed, data_rc, from_file ? "the trophy file" : "the console");
             orc = got ? 0 : (orc ? orc : -1);
         } else if ((int32_t)crc == 0) {
             rpc_read(pid, at_int, &ctx, 4);

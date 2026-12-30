@@ -150,14 +150,22 @@ public partial class MainWindow
         catch (Exception ex) { Log($"Report not saved: {ex.Message}"); }
     }
 
+    // a placeholder row the game's own list has nothing for
+    private static PS5Trophy Missing(PS5TrophySet set, PS5Trophy old)
+    {
+        // only when the set's trophy file was read and does not have the trophy
+        if (old.Grade.Length == 0 && set.InFile.Count > 0 && !set.InFile.Contains(old.Id)) { old.Name = "Needs game update"; old.NeedsUpdate = true; }
+        return old;
+    }
+
     private void ApplyLive(PS5TrophySet set)
     {
         if (!_live.TryGetValue(LiveKey(set), out var live)) return;
-        var rows = set.Trophies.Select(old => !live.TryGetValue(old.Id, out var t) ? old : new PS5Trophy
+        var rows = set.Trophies.Select(old => !live.TryGetValue(old.Id, out var t) ? Missing(set, old) : new PS5Trophy
         {
             Id = old.Id, Icon = old.Icon, Picked = old.Picked, Grade = t.Grade,
             // the game can return no text for a hidden trophy; keep what the list already has
-            Name = t.Name == "Hidden trophy" && old.Name.Length > 0 ? old.Name : t.Name,
+            Name = t.Name == "Hidden trophy" && old.Name.Length > 0 && !old.NeedsUpdate ? old.Name : t.Name,
             Detail = t.Detail.Length == 0 ? old.Detail : t.Detail,
             Hidden = t.Hidden || old.Hidden, GroupId = t.Group, StateKnown = t.Known, Ps4Live = true, IsUnlocked = t.Unlocked, UnlockedTime = t.When,
         }).ToList();

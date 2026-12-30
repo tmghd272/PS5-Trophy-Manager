@@ -84,21 +84,17 @@ namespace TrophyManager
             // Probe ALL ports in parallel — a wedged payload accepts TCP but
             // never answers PING, and probing serially wastes ~3s per dead port.
             var probes = ports.Select(p => ProbePortAsync(ipAddress, p, ct)).ToList();
-            (int port, TcpClient? client)[] results;
-            try { results = await Task.WhenAll(probes); }
-            catch (OperationCanceledException)
-            {
-                foreach (var pr in probes)
-                    try { var r = pr.Result; r.client?.Dispose(); } catch { }
-                throw;
-            }
-
+            // the first port that answers wins; the rest close themselves
             TcpClient? winner = null; int winnerPort = 0;
-            foreach (var (p, client) in results)
+            while (winner == null && probes.Count > 0)
             {
-                if (client != null && winner == null) { winner = client; winnerPort = p; }
-                else if (client != null) { client.Close(); client.Dispose(); }
+                var done = await Task.WhenAny(probes);
+                probes.Remove(done);
+                var (p, client) = await done;
+                if (client != null) { winner = client; winnerPort = p; }
             }
+            foreach (var late in probes)
+                _ = late.ContinueWith(t => t.Result.client?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
             if (winner == null) { Disconnect(); return false; }
 
             _client = winner;
@@ -790,6 +786,18 @@ namespace TrophyManager
 
         /// <summary>TCP-connect + one bounded PING on a single port. Returns the
         /// live socket on success so the caller can keep using it.</summary>
+        // Whether the payload answers right now, over a connection of its own.
+        public static async Task<bool> AliveAsync(string ip, int port)
+        {
+            try
+            {
+                var (_, client) = await ProbePortAsync(ip, port, CancellationToken.None);
+                client?.Dispose();
+                return client != null;
+            }
+            catch { return false; }
+        }
+
         private static async Task<(int port, TcpClient? client)> ProbePortAsync(
             string ipAddress, int port, CancellationToken ct)
         {
@@ -934,6 +942,8 @@ namespace TrophyManager
         public byte[] TrpTitleData { get; set; } = Array.Empty<byte>();
 
         public List<PS5Trophy> Trophies { get; } = new();
+        // the trophies the set's trophy file on the console has; empty until it is read
+        public HashSet<int> InFile { get; } = new();
 
         // Parsed from TRPTITLE.DAT (client-side T2PD parse). StateKnown=false
         // → show honest "—"; UnlockMask bit i = trophy id i (LSB-first).
@@ -979,7 +989,31 @@ namespace TrophyManager
         public string ProgressDisplay => ShownTotal == 0 ? "—"
             : ConsoleEarned != null || StateKnown ? $"{ShownEarned}/{ShownTotal}" : $"—/{ShownTotal}";
 
-        public void RefreshProgress() => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ProgressDisplay)));
+        public void RefreshProgress()
+        {
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ProgressDisplay)));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ListDisplay)));
+        }
+
+        // the console's saved count and percentage for this game
+        public (int Earned, int Percent) Record { get; set; }
+        public string ListDisplay => ProgressDisplay + (Percent is { } p ? $" {p}%" : "");
+        // The percentage the console shows: bronze 15, silver 30, gold 90 points,
+        // the platinum left out. Without every grade, the console's own saved number.
+        private int? Percent
+        {
+            get
+            {
+                if (ShownEarned == 0 || (ConsoleEarned == null && !StateKnown)) return null;
+                static int Points(string g) => g switch { "B" => 15, "S" => 30, "G" => 90, _ => 0 };
+                if (Trophies.Count > 0 && Trophies.All(t => t.StateKnown && t.Grade.Length > 0))
+                {
+                    int all = Trophies.Sum(t => Points(t.Grade));
+                    return all > 0 ? Trophies.Where(t => t.IsUnlocked).Sum(t => Points(t.Grade)) * 100 / all : null;
+                }
+                return Record.Earned == ShownEarned && Record.Percent > 0 ? Record.Percent : null;
+            }
+        }
 
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     }
@@ -1042,6 +1076,16 @@ namespace TrophyManager
         public string? ReadOnlyState { get; set; }   // PS4 lists
         // unlocked in the game's data, but left out of the console's count
         public bool NotCounted { get; set; }
+        // how far a trophy that counts up is, like the console shows it
+        private (long Got, long Of) _progress;
+        public void SetProgress(long got, long of)
+        {
+            _progress = (Math.Min(got, of), of);
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(ProgressDisplay)));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(HasProgress)));
+        }
+        public bool HasProgress => _progress.Of > 0 && StateKnown && !IsUnlocked && !Concealed;
+        public string ProgressDisplay => HasProgress ? $"Progress: {_progress.Got * 100 / _progress.Of}% ({_progress.Got}/{_progress.Of})" : "";
         public string StateDisplay => NotCounted ? "Locked" : NotOnConsole ? "Not on console" : !StateKnown
             ? ReadOnlyState ?? "—"
             : IsUnlocked
@@ -1061,7 +1105,9 @@ namespace TrophyManager
         }
         public bool HasSection => _section.Length > 0;
         public bool NotOnConsole { get; set; }      // file says earned, console does not
-        public bool CanUnlock => GameRunning && Grade != "P" && (NotOnConsole || !(StateKnown && IsUnlocked));
+        // counted by the console, but the installed game is too old to have it
+        public bool NeedsUpdate { get; set; }
+        public bool CanUnlock => GameRunning && !NeedsUpdate && Grade != "P" && (NotOnConsole || !(StateKnown && IsUnlocked));
         private bool _gameRunning;
         public bool GameRunning
         {

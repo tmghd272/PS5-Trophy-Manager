@@ -201,7 +201,7 @@ public partial class MainWindow
     {
         if (Selected() is not { } set || !File.Exists(OriginalPath(set))) return;
         await RestoreAsync(set, OriginalPath(set),
-            $"Revert {set.GameName} to how it was on {File.GetLastWriteTime(OriginalPath(set)):g}? A running game is closed.");
+            $"Revert {set.GameName} to how it was on {File.GetLastWriteTime(OriginalPath(set)).ToString("MM/dd/yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture)}? A running game is closed.");
     });
 
     private async Task RestoreAsync(PS5TrophySet set, string path, string question, bool asked = false)
@@ -397,13 +397,13 @@ public partial class MainWindow
         // damaged files can not always be copied; that must not block the reset
         try { await KeepOriginalAsync(set); }
         catch (Exception ex) { Log($"No copy kept on this PC: {ex.Message}"); }
-        // the payload deletes the files, the console's entry and the definitions
+        // the payload clears a PS4 set in place; a PS5 set is deleted so the game makes a new one
         bool ps4 = _ps4.Contains(set);
         var reset = $"/reset?n={set.NpCommunicationId}&u={set.UserId}&p={(ps4 ? 4 : 5)}";
         try { await WebAsync(reset, Array.Empty<byte>()); }
         catch (IOException ex) when (ex.Message.StartsWith("could not keep"))
         {
-            if (!await ConfirmAsync($"The trophy files of {set.GameName} could not be backed up, they may be damaged. Reset anyway? This cannot be undone.")) return;
+            if (!await ConfirmAsync($"The trophy files of {set.GameName} may be damaged and could not be reset normally. Delete them and reset anyway? This cannot be undone.")) return;
             await WebAsync(reset + "&x=1", Array.Empty<byte>());
         }
         if (ps4)
@@ -437,8 +437,16 @@ public partial class MainWindow
         PickAllButton.Content = Matching(set.Trophies) is { Count: > 0 } list && list.All(t => t.Picked) ? "Clear selection" : "Select all";
         PickCount.Text = $"{count} selected";
         PickUnlockButton.IsVisible = PickLockButton.IsVisible = PickDateButton.IsVisible = PickSetDateButton.IsVisible = PickScrambleButton.IsVisible = count > 0;
-        PickUnlockButton.IsEnabled = running;
-        PickLockButton.IsEnabled = !ps4 || running;     // PS5 locking closes the game itself
+        // gray out whatever has nothing to work on in the current selection
+        var picked = PickedIn(set);
+        var earned = picked.Where(t => t.StateKnown && t.IsUnlocked).ToList();
+        PickUnlockButton.IsEnabled = running &&
+            picked.Any(t => !t.NeedsUpdate && t.Grade != "P" && (t.NotOnConsole || !(t.StateKnown && t.IsUnlocked)));
+        PickLockButton.IsEnabled = ps4     // PS5 locking closes the game itself
+            ? running && picked.Any(t => t.Ps4Live && t.Grade != "P" && (t.NotCounted || (t.StateKnown && t.IsUnlocked)))
+            : earned.Any(t => t.Grade != "P");
+        PickSetDateButton.IsEnabled = PickScrambleButton.IsEnabled = earned.Count > 0;
+        PickDateButton.IsEnabled = earned.Any(t => t.UnlockedTime != null);
     }
 
     private void Pick_Click(object? sender, RoutedEventArgs e) => ShowPicked();
@@ -562,7 +570,7 @@ public partial class MainWindow
     {
         if (Selected() is not { } set) return;
         bool ps4 = _ps4.Contains(set);
-        var todo = PickedIn(set).Where(t => t.Grade != "P" && !(t.StateKnown && t.IsUnlocked)).ToList();
+        var todo = PickedIn(set).Where(t => !t.NeedsUpdate && t.Grade != "P" && !(t.StateKnown && t.IsUnlocked)).ToList();
         await UnlockListAsync(set, todo);
     });
 
@@ -859,7 +867,7 @@ public partial class MainWindow
         }
         if (id == null)
         {
-            int left = set.Trophies.Count(t => t.Grade != "P" && !(t.StateKnown && t.IsUnlocked));
+            int left = set.Trophies.Count(t => !t.NeedsUpdate && t.Grade != "P" && !(t.StateKnown && t.IsUnlocked));
             if (set.Trophies.Count > 0 && left == 0) { Log("Nothing left to unlock"); return; }
             if (left > 0) what = $"{left} locked trophies";
         }
@@ -1058,7 +1066,7 @@ public partial class MainWindow
         using var cmd = db.CreateCommand();
         cmd.CommandText = "SELECT t.titleid, t.name, t.platinum_num + t.gold_num + t.silver_num + t.bronze_num, " +
             "IFNULL(r.unlocked_platinum_num + r.unlocked_gold_num + r.unlocked_silver_num + r.unlocked_bronze_num, 0) " +
-            ", r.time_last_update, (SELECT nptitleid FROM id_bindings b WHERE b.titleid = t.titleid) " +
+            ", r.time_last_update, (SELECT nptitleid FROM id_bindings b WHERE b.titleid = t.titleid), IFNULL(r.progress, 0) " +
             "FROM titles t LEFT JOIN title_records r ON r.titleid = t.titleid";
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -1082,6 +1090,7 @@ public partial class MainWindow
             }
             set.ConsoleTotal = r.GetInt32(2);
             set.ConsoleEarned = set.TrackerEarned = r.GetInt32(3);
+            set.Record = (r.GetInt32(3), r.GetInt32(6));
             if (set.TitleId.Length == 0 && !r.IsDBNull(5)) set.TitleId = r.GetString(5);
         }
     }

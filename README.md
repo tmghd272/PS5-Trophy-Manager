@@ -34,10 +34,14 @@
 - Unlock single, selected or all trophies on PS4 and PS5 games
 - Lock trophies again, or reset a game to 0%
 - Customize trophy unlock dates, or remove them
+- Progress on PS5 trophies that have it, such as `74% (74/100)`, and completion percentages on the game list
+- Marks trophies that need a game update before they can be read
 - Search trophies by name, description, group, date, grade or locked/unlocked
 - Back up, restore, export and import trophy states, and revert to the original
 - **Backup Library** listing every saved backup, including games that are no longer listed, with multi-select
 - Copy trophies from one account to another, with a warning when the accounts differ
+- **Copy to USB** from the web panel, with restore and delete for backups on the drive
+- The desktop app reconnects on its own when the payload comes back
 - Launch and exit games
 - Web panel for a phone, PC or the PS5 browser, with a home screen tile
 
@@ -59,7 +63,7 @@
 
 To use the desktop app instead, open it, enter your PS5's IP address and press **Connect**. Its **Inject Payload** button can also send the payload for you.
 
-Open a game once on an account before importing trophies into it.
+Open a game once on an account before importing trophies into it. An imported PS4 game shows on the home screen after you launch it.
 
 ---
 

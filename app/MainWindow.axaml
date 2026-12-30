@@ -3,6 +3,17 @@
         x:Class="TrophyManager.MainWindow"
         Title="PS5 Trophy Manager" Width="1280" Height="800" MinWidth="980" MinHeight="600"
         Background="#1E1E1E" Icon="/trophy.ico">
+    <Window.Styles>
+        <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Button:disabled">
+            <Setter Property="Opacity" Value="0.4"/>
+        </Style>
+    </Window.Styles>
     <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="14">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
         <WrapPanel>
@@ -41,7 +52,7 @@
                                     </Border>
                                     <TextBlock Grid.Column="1" Text="{Binding GameName}" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
-                                <TextBlock Text="{Binding ProgressDisplay}" FontSize="12" Foreground="#9CDCFE"/>
+                                <TextBlock Text="{Binding ListDisplay}" FontSize="12" Foreground="#9CDCFE"/>
                                 <TextBlock Text="{Binding NpCommunicationId}" FontSize="11" Foreground="#888888"/>
                                 <TextBlock Text="{Binding UserIdDisplay}" FontSize="11" Foreground="#888888"/>
                             </StackPanel>
@@ -59,17 +70,17 @@
                         <TextBlock Grid.Column="1" x:Name="TitleText" Text="Select a game" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
                     </Grid>
                     <DockPanel Margin="0,8,0,2">
-                    <Button DockPanel.Dock="Right" Content="Manage Backups" Margin="8,0,0,6" VerticalAlignment="Top" Click="ManageBackups_Click"/>
+                    <Button x:Name="ManageButton" IsEnabled="False" DockPanel.Dock="Right" Content="Manage Backups" Margin="8,0,0,6" VerticalAlignment="Top" Click="ManageBackups_Click"/>
                     <WrapPanel>
                         <Button x:Name="LaunchButton" Content="Launch Game" IsVisible="False" Margin="0,0,8,6" Click="Launch_Click"/>
                         <Button x:Name="ExitButton" Content="Exit Game" IsVisible="False" Margin="0,0,8,6" Click="Exit_Click"/>
-                        <Button x:Name="UnlockAllButton" Content="Unlock All" Margin="0,0,8,6" Click="UnlockAll_Click"/>
+                        <Button x:Name="UnlockAllButton" IsEnabled="False" Content="Unlock All" Margin="0,0,8,6" Click="UnlockAll_Click"/>
                         <Button x:Name="RevertButton" Content="Revert" IsEnabled="False" Margin="0,0,8,6" Click="Revert_Click"/>
-                        <Button Content="Backup" Margin="0,0,8,6" Click="Backup_Click"/>
-                        <Button x:Name="ResetButton" Content="Reset to 0%" Margin="0,0,8,6" Click="Reset_Click"/>
+                        <Button x:Name="BackupButton" IsEnabled="False" Content="Backup" Margin="0,0,8,6" Click="Backup_Click"/>
+                        <Button x:Name="ResetButton" IsEnabled="False" Content="Reset to 0%" Margin="0,0,8,6" Click="Reset_Click"/>
                         <Button x:Name="FixCountButton" Content="Fix Count" IsVisible="False" Margin="0,0,8,6" Click="FixCount_Click"/>
-                        <Button Content="Import" Margin="0,0,8,6" Click="Import_Click"/>
-                        <Button Content="Export" Margin="0,0,8,6" Click="Export_Click"/>
+                        <Button x:Name="ImportButton" IsEnabled="False" Content="Import" Margin="0,0,8,6" Click="Import_Click"/>
+                        <Button x:Name="ExportButton" IsEnabled="False" Content="Export" Margin="0,0,8,6" Click="Export_Click"/>
                         <CheckBox Content="Show hidden trophies" Margin="4,0,0,6" IsCheckedChanged="Hidden_Changed"/>
                     </WrapPanel>
                     </DockPanel>
@@ -121,6 +132,7 @@
                                 <StackPanel Grid.Column="3" HorizontalAlignment="Right">
                                     <TextBlock Text="{Binding GradeDisplay}" Foreground="{Binding GradeBrush}" HorizontalAlignment="Right"/>
                                     <TextBlock Text="{Binding StateDisplay}" FontSize="11" Foreground="#999999" HorizontalAlignment="Right" TextAlignment="Right"/>
+                                    <TextBlock Text="{Binding ProgressDisplay}" IsVisible="{Binding HasProgress}" FontSize="11" Foreground="#999999" HorizontalAlignment="Right"/>
                                     <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0" HorizontalAlignment="Right">
                                         <Button Content="Unlock" FontSize="11" IsVisible="{Binding CanUnlock}" Click="Unlock_Click"/>
                                         <Button Content="Lock" FontSize="11" IsVisible="{Binding CanPs4Lock}" Click="Lock_Click"/>

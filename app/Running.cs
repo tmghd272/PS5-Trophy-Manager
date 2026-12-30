@@ -73,6 +73,9 @@ public partial class MainWindow
             ShowConnection();
             if (_busy || _polling) return;
             _polling = true;
+            try { await WatchConnectionAsync(); }
+            catch { }
+            if (_busy) { _polling = false; return; }
             bool changed = false;
             try
             {
@@ -131,6 +134,7 @@ public partial class MainWindow
         if (SetList.SelectedItem is not PS5TrophySet set)
         {
             UnlockAllButton.IsEnabled = ResetButton.IsEnabled = RevertButton.IsEnabled = false;
+            BackupButton.IsEnabled = ImportButton.IsEnabled = ExportButton.IsEnabled = ManageButton.IsEnabled = false;
             PickBar.IsVisible = false;
             ListNote.IsVisible = false;
             ShowSections(null);
@@ -142,8 +146,8 @@ public partial class MainWindow
         ShowSections(set);
         foreach (var t in set.Trophies) { t.IsPs4 = _ps4.Contains(set); t.GameRunning = running; }
         ShowPicked();
-        UnlockAllButton.IsEnabled = running && (set.ShownEarned < set.ShownTotal);
-        ResetButton.IsEnabled = true;
+        UnlockAllButton.IsEnabled = running && set.ShownEarned < set.ShownTotal - set.Trophies.Count(t => t.NeedsUpdate);
+        ResetButton.IsEnabled = BackupButton.IsEnabled = ImportButton.IsEnabled = ExportButton.IsEnabled = ManageButton.IsEnabled = true;
         // only when every state is known and the console's saved count differs
         FixCountButton.IsVisible = set.TrackerEarned is { } saved && set.Trophies.Count > 0
             && set.Trophies.All(t => t.StateKnown && t.Grade.Length > 0) && set.Trophies.Count(t => t.IsUnlocked) != saved;

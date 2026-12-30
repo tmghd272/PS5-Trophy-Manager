@@ -195,9 +195,18 @@ static int tm_row(const char *uid, const char *npwr, int ps4, const char *bak) {
     if (!file_exists(db)) return 0;
     if (tm_db_busy(uid)) return -1;
     snprintf(key, sizeof(key), "%s:%s", ps4 ? "10" : "20", npwr);
+    // existing entries are edited, not replaced, the way a reset does it
     char *sql = bak
-        ? sqlite3_mprintf("INSERT OR REPLACE INTO titles SELECT * FROM bak.titles WHERE titleid=%Q; "
-                          "INSERT OR REPLACE INTO title_records SELECT * FROM bak.title_records WHERE titleid=%Q", key, key)
+        ? sqlite3_mprintf("INSERT OR IGNORE INTO titles SELECT * FROM bak.titles WHERE titleid=%Q; "
+                          "INSERT OR IGNORE INTO title_records SELECT * FROM bak.title_records WHERE titleid=%Q; "
+                          "UPDATE title_records SET (unlocked_platinum_num, unlocked_gold_num, unlocked_silver_num, "
+                          "unlocked_bronze_num, progress, time_last_update) = (SELECT unlocked_platinum_num, "
+                          "unlocked_gold_num, unlocked_silver_num, unlocked_bronze_num, progress, time_last_update "
+                          "FROM bak.title_records WHERE titleid=%Q) WHERE titleid=%Q AND EXISTS "
+                          "(SELECT 1 FROM bak.title_records WHERE titleid=%Q); "
+                          // the game's link to the set; an existing one is left as it is
+                          "INSERT OR IGNORE INTO id_bindings SELECT * FROM bak.id_bindings WHERE titleid=%Q",
+                          key, key, key, key, key, key)
         : sqlite3_mprintf("DELETE FROM trophy_trackings WHERE titleid=%Q; "
                           "DELETE FROM title_records WHERE titleid=%Q; "
                           "DELETE FROM titles WHERE titleid=%Q", key, key, key);
@@ -285,6 +294,50 @@ static long tm_slurp(const char *path, uint8_t *d, long max) {
 static int tm_open_copy(const char *img, const char *key) {   // mounts TM_XFER/trophy.img
     if (copy_file(img, TM_XFER "/trophy.img") || copy_file(key, TM_XFER "/trophy.img.bin")) return -1;
     return save_mount_internal(TM_XFER "/trophy.img") ? -1 : 0;
+}
+
+// Earned states and dates of a PS4 set, out of its TRPTITLE.DAT. The console's own
+// read can stay old until the game runs; the file is current at once.
+static int tm_rows_ps4(const uint8_t *d, long len, int8_t *state, uint64_t *when) {
+    uint32_t count = len > 0x30 ? trp_u32be(d + 8) : 0;
+    if (!count || count > 32 || 0x30 + (long)count * 0x20 > len) return -1;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = d + 0x30 + i * 0x20;
+        uint32_t type = trp_u32be(e), size = trp_u32be(e + 4), num = trp_u32be(e + 12), off = trp_u32be(e + 20);
+        if (type != 0x800) continue;
+        if (size != 0x50 || trp_u32be(e + 16) || num > 4096 || (long)off + (long)num * 0x60 > len) return -1;
+        for (uint32_t k = 0; k < num; k++) {
+            const uint8_t *r = d + off + k * 0x60;
+            uint32_t id = trp_u32be(r + 16);
+            if (trp_u32be(r) != type || trp_u32be(r + 4) != size) return -1;
+            if (id >= 128) continue;
+            state[id] = trp_u32be(r + 20) & 1;
+            when[id] = state[id] ? (uint64_t)trp_u32be(r + 32) << 32 | trp_u32be(r + 36) : 0;
+        }
+        return 0;
+    }
+    return -1;
+}
+
+static int tm_states4(uint32_t user, const char *npwr, int8_t *state, uint64_t *when) {
+    static uint8_t d[1 << 17];
+    char img[PATH_MAX], key[PATH_MAX], p[PATH_MAX];
+    int r = -1;
+    memset(state, -1, 128);
+    snprintf(img, sizeof(img), "/user/home/%08x/trophy/data/%s/trophy.img", user, npwr);
+    snprintf(key, sizeof(key), "/user/home/%08x/trophy/data/%s/sealedkey", user, npwr);
+    if (!user || !file_exists(img) || !file_exists(key)) return -1;
+    mkdir(TM_XFER, 0700);
+    pthread_mutex_lock(&g_save_mtx);
+    if (!tm_open_copy(img, key)) {
+        snprintf(p, sizeof(p), "%s/TRPTITLE.DAT", SAVE_MNT);
+        long len = tm_slurp(p, d, sizeof(d));
+        if (len > 0) r = tm_rows_ps4(d, len, state, when);
+        save_umount_internal(1);
+    }
+    if (!g_save_mounted) { unlink(TM_XFER "/trophy.img"); unlink(TM_XFER "/trophy.img.bin"); }
+    pthread_mutex_unlock(&g_save_mtx);
+    return r;
 }
 
 static const char *tm_xfer4(const char *npwr, const char *uid, const char *dir) {
@@ -431,7 +484,9 @@ static const char *tm_restore(const char *npwr, const char *uid, int ps4, const 
         else if ((uint32_t)strtoul(uid, NULL, 16) != ((uint32_t)from[8] << 24 | from[9] << 16 | from[10] << 8 | from[11]))
             return "open the game once on this profile, then import";
     }
-    // a PS4 backup made with another profile's key is copied into this image
+    // a PS4 import, or a backup made with another profile's key, is copied into this
+    // profile's own image; the backup's image never replaces it
+    if (ps4 && have != n) return "that backup is missing a PS4 trophy file";
     int cross = 0;
     if (ps4 && have == n) {
         tm_flat(flat, sizeof(flat), f[1]);
@@ -439,7 +494,7 @@ static const char *tm_restore(const char *npwr, const char *uid, int ps4, const 
         snprintf(dst, sizeof(dst), "/user/home/%s/%s", uid, f[1]);
         uint8_t a[256], b[256]; long la = tm_slurp(src, a, sizeof(a)), lb = tm_slurp(dst, b, sizeof(b));
         if (lb < 0 && !strcmp(name, "import")) return "open the game once on this profile, then import";
-        cross = lb >= 0 && (la != lb || memcmp(a, b, la));
+        cross = lb >= 0 && (!strcmp(name, "import") || la != lb || memcmp(a, b, la));
     }
     if (cross) { const char *e = tm_xfer4(npwr, uid, dir); if (e) return e; }
     for (int i = 0; !cross && i < n; i++) {
@@ -499,17 +554,100 @@ static size_t tm_all_backups(char *out, size_t cap) {
     return o;
 }
 
+// PS4 reset: clears what unlocks wrote into TRPTITLE/TRPTRANS. Returns 0, or -1
+// when the file is not laid out as expected (nothing is changed then).
+static int tm_clear_ps4(uint8_t *d, long len, int trans) {
+    uint32_t count = len > 0x30 ? trp_u32be(d + 8) : 0, found = 0;
+    if (!count || count > 32 || 0x30 + (long)count * 0x20 > len) return -1;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = d + 0x30 + i * 0x20;
+        uint32_t type = trp_u32be(e), size = trp_u32be(e + 4), num = trp_u32be(e + 12), off = trp_u32be(e + 20);
+        uint32_t want = trans ? (type == 0x100 ? 0x160 : type == 0x200 ? 0xA0 : 0)
+                              : (type == 0x600 ? 0xA0 : type == 0x700 ? 0x60 : type == 0x800 ? 0x50 : 0);
+        if (!want) continue;
+        if (size != want || trp_u32be(e + 16) || num > 4096 || (long)off + (long)num * (size + 16) > len) return -1;
+        for (uint32_t k = 0; k < num; k++) {
+            uint8_t *r = d + off + k * (size + 16);
+            if (trp_u32be(r) != type || trp_u32be(r + 4) != size) return -1;
+            size_t from = 0;
+            if (type == 0x800) from = 0x14;                      // a trophy: state and dates
+            else if (type == 0x700) from = 0x20;                 // a group: date and earned mask
+            else if (type == 0x600) from = 0x40;                 // the title: dates and earned mask
+            else if (type == 0x200 && k) from = 0x14;            // history after the first entry
+            else if (type == 0x100) { memset(r + 0x44, 0, 4); r[0x47] = 1; }   // history length
+            if (from) memset(r + from, 0, size + 16 - from);
+        }
+        found++;
+    }
+    return found == (trans ? 2u : 3u) ? 0 : -1;
+}
+
+#define TM_DAMAGED "could not keep these trophy files: "
+// Clears a profile's PS4 trophies inside its own image. The files stay, so the game
+// starts normally and other profiles keep their trophy list.
+static const char *tm_reset4(const char *npwr, const char *uid) {
+    static const char *const names[2] = { "TRPTITLE.DAT", "TRPTRANS.DAT" };
+    static uint8_t want[2][1 << 17], got[1 << 17];
+    long len[2];
+    char img[PATH_MAX], key[PATH_MAX], p[PATH_MAX];
+    const char *err = NULL;
+    snprintf(img, sizeof(img), "/user/home/%s/trophy/data/%s/trophy.img", uid, npwr);
+    snprintf(key, sizeof(key), "/user/home/%s/trophy/data/%s/sealedkey", uid, npwr);
+    if (!file_exists(img) || !file_exists(key)) return TM_DAMAGED "they are missing";
+    if (tm_db_busy(uid)) return "the console database is busy, nothing changed";
+    mkdir(TM_XFER, 0700);
+    pthread_mutex_lock(&g_save_mtx);
+    if (tm_open_copy(img, key)) err = TM_DAMAGED "the image could not be opened";
+    else {
+        for (int i = 0; i < 2 && !err; i++) {
+            snprintf(p, sizeof(p), "%s/%s", SAVE_MNT, names[i]);
+            len[i] = tm_slurp(p, want[i], sizeof(want[i]));
+            if (len[i] <= 0 || tm_clear_ps4(want[i], len[i], i)) err = TM_DAMAGED "they are not as expected";
+        }
+        for (int i = 0; i < 2 && !err; i++) {
+            snprintf(p, sizeof(p), "%s/%s", SAVE_MNT, names[i]);
+            FILE *f = fopen(p, "r+b");
+            int ok = f && fwrite(want[i], 1, len[i], f) == (size_t)len[i];
+            if (f && fclose(f)) ok = 0;
+            if (!ok) err = "the image could not be edited, nothing changed";
+        }
+        if (save_umount_internal(err != NULL) && !err) err = "the image could not be re-sealed, nothing changed";
+    }
+    // reopen the result before it replaces the real one
+    if (!err) {
+        if (save_mount_internal(TM_XFER "/trophy.img")) err = "the new image did not reopen, nothing changed";
+        else {
+            for (int i = 0; i < 2; i++) {
+                snprintf(p, sizeof(p), "%s/%s", SAVE_MNT, names[i]);
+                if (tm_slurp(p, got, sizeof(got)) != len[i] || memcmp(got, want[i], len[i]))
+                    err = "the new image did not match, nothing changed";
+            }
+            if (save_umount_internal(1) && !err) err = "the image could not be closed, restart the console";
+        }
+    }
+    if (!err && tm_put(TM_XFER "/trophy.img", img)) err = "a file could not be written";
+    if (!g_save_mounted) { unlink(TM_XFER "/trophy.img"); unlink(TM_XFER "/trophy.img.bin"); }
+    pthread_mutex_unlock(&g_save_mtx);
+    return err;
+}
+
 // force: the person agreed to reset damaged files that can not be backed up first
 static const char *tm_reset(const char *npwr, const char *uid, int ps4, int force) {
     char dst[PATH_MAX], f[4][128];
     if (tm_save(npwr, uid, ps4, "original") < 0 && !force) return "could not keep the original state";
+    if (ps4 && !force) {
+        const char *e = tm_reset4(npwr, uid);
+        if (e) return e;
+        tm_count(npwr, uid, ps4, "0,0,0,0");
+        return NULL;
+    }
+    // PS5, or a damaged PS4 set the user chose to delete
     int n = tm_files(npwr, ps4, f);
     for (int i = 0; i < n; i++) {
         snprintf(dst, sizeof(dst), "/user/home/%s/%s", uid, f[i]);
         if (unlink(dst) != 0 && errno != ENOENT) return "a file could not be deleted";
     }
     // the definitions go too, so the game starts the set over like a new one
-    // (a PS4 folder left without its save files crashes the game)
     if (ps4 || !tm_others_have(npwr, uid)) {
         if (tm_conf(npwr, ps4, 0) && !force) return "could not keep the trophy definitions";
         if (tm_remove_conf(npwr, ps4)) return "the trophy definitions could not be removed";
@@ -708,15 +846,15 @@ static size_t tm_records(uint8_t *b, size_t cap) {
         if (sqlite3_open_v2(db, &h, SQLITE_OPEN_READONLY, 0) == SQLITE_OK &&
             sqlite3_prepare_v2(h, "SELECT t.titleid, t.name, t.platinum_num+t.gold_num+t.silver_num+t.bronze_num, "
                 "IFNULL(r.unlocked_platinum_num+r.unlocked_gold_num+r.unlocked_silver_num+r.unlocked_bronze_num,0), "
-                "r.time_last_update, (SELECT nptitleid FROM id_bindings x WHERE x.titleid=t.titleid) "
+                "r.time_last_update, (SELECT nptitleid FROM id_bindings x WHERE x.titleid=t.titleid), r.progress "
                 "FROM titles t LEFT JOIN title_records r ON r.titleid=t.titleid", -1, &q, 0) == SQLITE_OK)
             while (sqlite3_step(q) == SQLITE_ROW) {
-                const char *c[6];
-                for (int i = 0; i < 6; i++) { c[i] = (const char *)sqlite3_column_text(q, i); if (!c[i]) c[i] = ""; }
+                const char *c[7];
+                for (int i = 0; i < 7; i++) { c[i] = (const char *)sqlite3_column_text(q, i); if (!c[i]) c[i] = ""; }
                 TM_ADD("%s{\"u\":", first ? "" : ","); TM_STR(e->d_name); first = 0;
                 TM_ADD(",\"key\":"); TM_STR(c[0]); TM_ADD(",\"name\":"); TM_STR(c[1]);
                 TM_ADD(",\"total\":%d,\"earned\":%d,\"updated\":", atoi(c[2]), atoi(c[3])); TM_STR(c[4]);
-                TM_ADD(",\"title\":"); TM_STR(c[5]); TM_ADD("}");
+                TM_ADD(",\"title\":"); TM_STR(c[5]); TM_ADD(",\"progress\":%d}", atoi(c[6]));
             }
         sqlite3_finalize(q);
         // PS4 games the console has not put in its database yet (first played since the last boot)
@@ -843,6 +981,136 @@ static void *tm_full_thread(void *arg) {
     int opened = sceSystemServiceLaunchWebBrowser(url, NULL);
     if (log) { fprintf(log, "reopen %s: 0x%08x\n", url, opened); fclose(log); }
     g_full_busy = 0;
+    return NULL;
+}
+
+// Progress of the PS5 trophies that count up: "id current target" lines. The
+// target is in the set's definitions, the current value in the profile's
+// stats.dat: 0x40 header, then 0x400 data blocks each followed by 0x20 bytes.
+static uint32_t tm_be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+static size_t tm_progress(const char *npwr, const char *uid, char *out, size_t cap) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "/user/trophy2/nobackup/conf/%s/TROPHY.UCP", npwr);
+    uint8_t *conf = NULL; size_t clen = 0;
+    if (ucp_extract(path, "tropconf.json", &conf, &clen) != 0) return 0;
+    trop_ent_t *t = malloc(256 * sizeof(*t));
+    int n = t ? tropconf_parse(conf, clen, t, 256) : 0;
+    free(conf);
+
+    snprintf(path, sizeof(path), "/user/home/%s/np_uds/nobackup/stats/%s/stats.dat", uid, npwr);
+    uint8_t *d = malloc(1 << 20); size_t len = 0;
+    FILE *fp = d ? fopen(path, "rb") : NULL;
+    if (fp) {
+        uint8_t block[0x420]; size_t got;
+        if (fread(block, 1, 0x40, fp) == 0x40 && !memcmp(block, "USPD", 4))
+            while (len + 0x400 <= (1 << 20) && (got = fread(block, 1, sizeof(block), fp)) > 0) {
+                size_t part = got < 0x400 ? got : 0x400;
+                memcpy(d + len, block, part);
+                len += part;
+            }
+        fclose(fp);
+    }
+    // the section table at 0x200: the index, then the local and synced values
+    size_t index = 0, end = 0, sec[2] = { 0, 0 };
+    if (len > 0x240) {
+        index = tm_be(d + 0x204); end = tm_be(d + 0x20c);
+        sec[0] = tm_be(d + 0x214); sec[1] = tm_be(d + 0x21c);
+    }
+    if (end > len || index > end || sec[0] + 16 > len || memcmp(d + index, "INDX", 4)) end = 0;
+
+    size_t o = 0;
+    for (int i = 0; i < n && o + 64 < cap; i++) {
+        if (!t[i].prog || t[i].statid < 0) continue;
+        uint32_t value = 0;
+        for (size_t h = index; end && h + 0x30 <= end; h += 16) {
+            if (tm_be(d + h) != (uint32_t)t[i].statid || tm_be(d + h + 4) || tm_be(d + h + 8) >= 0x100) continue;
+            size_t at = tm_be(d + h + 0x2c);
+            for (int k = 0; k < 2; k++) {   // local first: it is the newer one
+                size_t v = sec[k] + at;
+                if (v + 12 <= len && d[v] == 'i' && tm_be(d + v + 4) == 4) { value = tm_be(d + v + 8); break; }
+            }
+            break;
+        }
+        o += snprintf(out + o, cap - o, "%d %u %d\n", t[i].id, value, t[i].target);
+    }
+    free(d); free(t);
+    return o;
+}
+
+// Whether /mnt/usbN holds a drive that can be written. The folders also exist
+// with nothing plugged in, so only a real mount point counts.
+static int tm_usb(int i, struct statfs *fs) {
+    char p[32];
+    snprintf(p, sizeof(p), "/mnt/usb%d", i);
+    return statfs(p, fs) == 0 && !strcmp(fs->f_mntonname, p) && !(fs->f_flags & MNT_RDONLY);
+}
+
+// "number|free bytes|total bytes" for every drive
+static size_t tm_usb_list(char *out, size_t cap) {
+    size_t o = 0; out[0] = 0;
+    for (int i = 0; i < 8 && o + 80 < cap; i++) {
+        struct statfs fs;
+        if (tm_usb(i, &fs))
+            o += snprintf(out + o, cap - o, "%d|%llu|%llu\n", i,
+                          (unsigned long long)(fs.f_bavail > 0 ? fs.f_bavail : 0) * fs.f_bsize,
+                          (unsigned long long)fs.f_blocks * fs.f_bsize);
+    }
+    return o;
+}
+
+// Backups on a USB drive are zips, the same as an export, all in one folder.
+static int tm_usb_path(int drive, const char *file, char *out, size_t sz) {
+    struct statfs fs;
+    size_t l = strlen(file);
+    if (drive < 0 || drive > 7 || !tm_usb(drive, &fs)) return 0;
+    if (l < 5 || file[0] == '.' || strpbrk(file, "/\\|\r\n") || strcmp(file + l - 4, ".zip")) return 0;
+    snprintf(out, sz, "/mnt/usb%d/trophy_manager/backups/%s", drive, file);
+    return 1;
+}
+
+// "drive|size|file" for every backup zip on every drive
+static size_t tm_usb_backups(char *out, size_t cap) {
+    size_t o = 0; out[0] = 0;
+    for (int i = 0; i < 8; i++) {
+        struct statfs fs;
+        char dir[64];
+        if (!tm_usb(i, &fs)) continue;
+        snprintf(dir, sizeof(dir), "/mnt/usb%d/trophy_manager/backups", i);
+        DIR *d = opendir(dir); struct dirent *e;
+        while (d && (e = readdir(d)) && o + 400 < cap) {
+            char p[PATH_MAX]; struct stat st;
+            if (!tm_usb_path(i, e->d_name, p, sizeof(p)) || stat(p, &st) != 0) continue;
+            o += snprintf(out + o, cap - o, "%d|%lld|%s\n", i, (long long)st.st_size, e->d_name);
+        }
+        if (d) closedir(d);
+    }
+    return o;
+}
+
+static const char *tm_usb_put(int drive, const char *file, const uint8_t *data, size_t len) {
+    char p[PATH_MAX], tmp[PATH_MAX], dir[64];
+    if (!tm_usb_path(drive, file, p, sizeof(p))) return "that USB drive is not plugged in";
+    snprintf(dir, sizeof(dir), "/mnt/usb%d/trophy_manager", drive); mkdir(dir, 0777);
+    snprintf(dir, sizeof(dir), "/mnt/usb%d/trophy_manager/backups", drive); mkdir(dir, 0777);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", p);
+    FILE *f = fopen(tmp, "wb");
+    int ok = f && fwrite(data, 1, len, f) == len;
+    if (f && fclose(f) != 0) ok = 0;
+    if (ok && rename(tmp, p) != 0) ok = 0;
+    if (!ok) unlink(tmp);
+    sync();
+    return ok ? NULL : "could not write to the USB drive (full or write protected?)";
+}
+
+// deletes a backup, and the folders once nothing is left in them
+static const char *tm_usb_delete(int drive, const char *file) {
+    char p[PATH_MAX], dir[64];
+    if (!tm_usb_path(drive, file, p, sizeof(p))) return "that USB drive is not plugged in";
+    if (unlink(p) != 0) return "could not delete the backup";
+    snprintf(dir, sizeof(dir), "/mnt/usb%d/trophy_manager/backups", drive); rmdir(dir);
+    snprintf(dir, sizeof(dir), "/mnt/usb%d/trophy_manager", drive); rmdir(dir);
+    sync();
     return NULL;
 }
 
@@ -985,6 +1253,31 @@ static void web_serve_one(int cs) {
         tm_reply(cs, 200, 0, out, tm_all_backups((char *)out, 60000), "text/plain");
         goto done;
     }
+    if (!strcmp(target, "/usb")) {   // empty when no drive is plugged in
+        char list[700];
+        size_t l = tm_usb_list(list, sizeof(list));
+        tm_reply(cs, 200, 0, list, l, "text/plain");
+        goto done;
+    }
+    if (!strncmp(target, "/usb", 4)) {
+        char d[4] = "", zip[200] = "", p[PATH_MAX];
+        tm_arg(q, "d", d, sizeof(d));
+        tm_arg(q, "f", zip, sizeof(zip));
+        int drive = d[0] >= '0' && d[0] <= '7' ? d[0] - '0' : -1;
+        if (!strcmp(target, "/usblist")) {
+            tm_reply(cs, 200, 0, out, tm_usb_backups((char *)out, 60000), "text/plain");
+        } else if (!strcmp(target, "/usbput")) {
+            tm_text(cs, tm_usb_put(drive, zip, data, len));
+        } else if (!strcmp(target, "/usbdel")) {
+            tm_text(cs, tm_usb_delete(drive, zip));
+        } else if (!strcmp(target, "/usbget")) {
+            FILE *fp = tm_usb_path(drive, zip, p, sizeof(p)) ? fopen(p, "rb") : NULL;
+            size_t got = fp ? fread(out, 1, TM_MAX, fp) : 0;
+            if (fp) fclose(fp);
+            tm_reply(cs, got ? 200 : 404, 0, out, got, "application/zip");
+        }
+        goto done;
+    }
     // Everything below takes ids that end up in paths.
     if (!trophy_npwr_ok(npwr)) goto done;
     if (!strcmp(target, "/trp")) {
@@ -1003,6 +1296,10 @@ static void web_serve_one(int cs) {
     if (strlen(uid) != 8 || strspn(uid, "0123456789abcdefABCDEF") != 8) goto done;
     if (strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(name)) goto done;
 
+    if (!strcmp(target, "/progress")) {
+        tm_reply(cs, 200, 0, out, tm_progress(npwr, uid, (char *)out, 16000), "text/plain");
+        goto done;
+    }
     if (!strcmp(target, "/save") && name[0]) {
         int r = tm_save(npwr, uid, ps4, name);
         tm_text(cs, r < 0 ? "backup failed (restart the console if its database is busy)"
