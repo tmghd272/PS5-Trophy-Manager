@@ -72,7 +72,10 @@ Open a game once on an account before importing trophies into it.
 
 ## Misc
 
-- Based on [PS5 Suite](https://github.com/manos555555/PS5-Suite) by manos555555, with the unused features removed. The home screen tile uses the method from ps5-payload-manager by itsPLK. Trophy call signatures follow AniketosHEN 2.x (GPL-3.0)
+- [PS5 Suite](https://github.com/manos555555/PS5-Suite) by manos555555: the base of this project, with unused features removed
+- ps5-payload-manager by itsPLK: home screen tile method
+- AniketosHEN 2.x (GPL-3.0): trophy call signatures
+- [ps5-web-browser-fullscreen](https://github.com/owendswang/ps5-web-browser-fullscreen) by owendswang (GPL-3.0): browser fullscreen
 - Licensed under GPL-3.0
 
 ---
@@ -82,5 +85,3 @@ Open a game once on an account before importing trophies into it.
 Tested and works with PSN, but use it at your own risk. Changing trophies can get your account or console banned.
 
 ###### Created with C# (Avalonia) and C
-
-Browser fullscreen uses [ps5-web-browser-fullscreen](https://github.com/owendswang/ps5-web-browser-fullscreen) by owendswang (GPL-3.0).
