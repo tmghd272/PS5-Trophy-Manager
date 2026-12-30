@@ -434,31 +434,49 @@ function date12(d){const p=n=>String(n).padStart(2,'0');
 // the console's clock in seconds: no unlock date may be later than it
 const consoleClock=async()=>Number(await (await call('/now',{})).text());
 const ahead=t=>'That is ahead of the console\'s clock ('+date12(new Date(t*1000))+')';
+// the platinum is always the latest: what its date has to respect
+function platLimits(s,todo){
+  const rest=s.trophies.filter(t=>t.unlocked&&t.when&&!todo.includes(t));
+  if(todo.some(t=>t.grade==='P'))return{after:Math.max(0,...rest.filter(t=>t.grade!=='P').map(t=>t.when.getTime()/1000)),before:Infinity};
+  const p=rest.find(t=>t.grade==='P');return{after:0,before:p?p.when.getTime()/1000:Infinity}}
+const Y2000=946684800,MAXGAP=525600,early='Use a date in 2000 or later';
+const stampOf=t=>date12(new Date(t*1000));
+const needsAfter=t=>'The platinum must be the latest. Another trophy is dated '+stampOf(t);
 async function setDates(s,sel){
   const todo=sel.filter(t=>t.known&&t.unlocked);
   if(!todo.length){log('Nothing selected is unlocked');return}
   const clock=await consoleClock(),now=date12(todo[0].when||new Date(clock*1000));
   $('dateIn').value=now.slice(0,10);$('timeIn').value=now.slice(12,20);$('ampm').value=now.slice(21);
   $('gapIn').value=5;$('gapRow').hidden=todo.length<2;
-  let when,gap;
-  const check=()=>{when=readDate('dateIn','timeIn','ampm');gap=Number($('gapIn').value);
+  const lim=platLimits(s,todo),limit=Math.min(clock,lim.before),order=[...todo].sort((a,b)=>(a.grade==='P')-(b.grade==='P'));
+  let start,step,back;
+  const check=()=>{const when=readDate('dateIn','timeIn','ampm'),gap=Number($('gapIn').value);
     if(!when)return 'Use MM/DD/YYYY and hh:mm:ss';
-    if(!Number.isInteger(gap)||gap<0||gap>1440)return 'Gap must be 0 to 1440 minutes';
-    if(when.getTime()/1000+(todo.length-1)*gap*60>clock)return ahead(clock)};
-  if(!await ask('Set the unlock date of '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'. A running game is closed.',true,check))return;
+    if(todo.length>1&&(!/^\d+$/.test($('gapIn').value.trim())||gap>MAXGAP))return 'Gap must be 0 to '+MAXGAP+' minutes';
+    const at=Math.floor(when.getTime()/1000);
+    if(at<Y2000)return early;
+    if(at>clock)return ahead(clock);
+    if(at>limit)return 'That is later than the platinum ('+stampOf(lim.before)+'). Include the platinum or pick an earlier time';
+    step=todo.length<2?0:gap*60;
+    const span=(todo.length-1)*step;
+    back=at+span>limit;start=back?at-span:at;
+    if(start<Y2000)return 'These would start before 2000. Use a smaller gap or a later time';
+    if(start+span<Math.floor(lim.after))return needsAfter(lim.after)};
+  if(!await ask('Set the unlock date of '+(todo.length===1?'"'+nameOf(todo[0])+'"':todo.length+' trophies')+' in '+s.name+'. A running game is closed.'+(todo.length>1?' If they would run past the current time, they count back from this time instead.':''),true,check))return;
   if(!await closeGames())return;
   await keepOriginal(s);
   // microseconds since year 1, built as text to stay exact
-  const us=(when.getTime()+62135596800000)+'000';
-  const r=await op(82,(s.ps4?'probe:trpdate:':'probe:trpdate5:')+us+':'+gap*60000000+':'+s.npwr+':'+s.uid+':'+todo.map(t=>t.id).join(','));
+  const us=(start+62135596800)+'000000';
+  const r=await op(82,(s.ps4?'probe:trpdate:':'probe:trpdate5:')+us+':0:'+s.npwr+':'+s.uid+':'+order.map((t,i)=>t.id+'+'+i*step).join(','));
   if(!r.ok){log('Set date failed: '+r.text);return}
   log(r.text);
   // show the new dates without reading the list again (a PS4 read attaches to the system UI)
-  todo.forEach((t,i)=>t.when=new Date(when.getTime()+i*gap*60000));draw()}
+  order.forEach((t,i)=>t.when=new Date((start+i*step)*1000));draw();
+  if(back)log('Counted back from the chosen time')}
 
 const readDate=(d,t,a)=>{
   const m=($(d).value.trim()+' '+$(t).value.trim()+' '+$(a).value).match(/^(\d\d?)\/(\d\d?)\/(\d{4}) (\d\d?):(\d\d)(?::(\d\d))? ([AP])M$/);
-  if(!m||+m[3]<2000||+m[3]>2090||+m[4]<1||+m[4]>12||+m[5]>59||+(m[6]||0)>59)return null;
+  if(!m||+m[4]<1||+m[4]>12||+m[5]>59||+(m[6]||0)>59)return null;
   const w=new Date(+m[3],m[1]-1,+m[2],m[4]%12+(m[7]==='P'?12:0),+m[5],+(m[6]||0));
   return w.getMonth()===m[1]-1&&w.getDate()===+m[2]?w:null};
 // random unlock times between two dates, never ahead of the console's clock
@@ -468,14 +486,21 @@ async function scrambleDates(s,sel){
   const clock=await consoleClock(),fill=(d,t,a,w)=>{const x=date12(w);$(d).value=x.slice(0,10);$(t).value=x.slice(12,20);$(a).value=x.slice(21)};
   const start=new Date((clock-7*86400)*1000);start.setHours(0,0,0,0);
   fill('dateIn','timeIn','ampm',start);fill('dateTo','timeTo','ampmTo',new Date(clock*1000));
+  const lim=platLimits(s,todo);
   let lo,hi;
   const check=()=>{const from=readDate('dateIn','timeIn','ampm'),to=readDate('dateTo','timeTo','ampmTo');
     if(!from||!to)return 'Use MM/DD/YYYY and hh:mm:ss';
     lo=from.getTime()/1000;hi=to.getTime()/1000;
+    if(lo<Y2000||hi<Y2000)return early;
     if(hi>clock||lo>clock)return ahead(clock);
-    if(hi<=lo)return 'From must be before To'};
+    if(hi<=lo)return 'From must be before To';
+    if(lim.before<=lo)return 'The platinum is dated '+stampOf(lim.before)+'. Include it or start the range earlier';
+    hi=Math.floor(Math.min(hi,lim.before));
+    if(lim.after>hi)return needsAfter(lim.after)};
   if(!await ask('Give '+(todo.length===1?'1 trophy':todo.length+' trophies')+' in '+s.name+' random unlock dates. A running game is closed.','range',check))return;
   const offs=todo.map(()=>Math.floor(Math.random()*(hi-lo))).sort((a,b)=>a-b);
+  const last=offs.length-1,floor=Math.ceil(lim.after-Math.floor(lo));
+  if(offs[last]<floor)offs[last]=floor+Math.floor(Math.random()*(Math.floor(hi-lo)-floor+1));
   // shuffled, with the platinum last
   const order=todo.map(t=>[t.grade==='P'?2:Math.random(),t]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
   if(!await closeGames())return;

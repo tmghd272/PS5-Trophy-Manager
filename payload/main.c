@@ -5027,10 +5027,10 @@ static int tm_stats_date5(const char *uid, const char *npwr, const char *keep, c
     return matched;
 }
 static void trp_write_date5(client_session_t *session, const char *arg, uint64_t base, uint64_t step) {
-    char npwr[13] = "", uid[9] = "", list[2400] = ""; int ids[128], n = 0, done = 0;
+    char npwr[13] = "", uid[9] = "", list[8192] = ""; int ids[512], n = 0, done = 0;
     memset(g_date_off, 0, sizeof(g_date_off));
-    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%2399[0-9,+]", npwr, uid, list) == 3)
-        for (char *s = list, *end; *s && n < 128; s = *end ? end + 1 : end) {
+    if (sscanf(arg, "%12[A-Z0-9_]:%8[0-9a-fA-F]:%8191[0-9,+]", npwr, uid, list) == 3)
+        for (char *s = list, *end; *s && n < 512; s = *end ? end + 1 : end) {
             long v = strtol(s, &end, 10);
             if (end == s || v < 0 || v > 511) { n = 0; break; }
             if (*end == '+') g_date_off[v] = strtoull(end + 1, &end, 10) * 1000000ULL;

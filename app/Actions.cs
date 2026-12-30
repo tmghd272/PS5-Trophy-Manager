@@ -201,7 +201,7 @@ public partial class MainWindow
     {
         if (Selected() is not { } set || !File.Exists(OriginalPath(set))) return;
         await RestoreAsync(set, OriginalPath(set),
-            $"Revert {set.GameName} to how it was on {File.GetLastWriteTime(OriginalPath(set)).ToString("MM/dd/yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture)}? A running game is closed.");
+            $"Revert {set.GameName} to its original trophies? A running game is closed.");
     });
 
     private async Task RestoreAsync(PS5TrophySet set, string path, string question, bool asked = false)
@@ -668,27 +668,47 @@ public partial class MainWindow
         if (Selected() is { } set) await SetDatesAsync(set, PickedIn(set));
     });
 
-    // Several trophies get the chosen time, then one gap later each, in list order.
+    // The platinum is always the latest: what its date has to respect.
+    private static (DateTime After, DateTime Before) PlatinumLimits(PS5TrophySet set, List<PS5Trophy> todo)
+    {
+        var rest = set.Trophies.Where(t => t.IsUnlocked && t.UnlockedTime != null && !todo.Contains(t)).ToList();
+        if (todo.Any(t => t.Grade == "P"))
+            return (rest.Where(t => t.Grade != "P").Select(t => t.UnlockedTime!.Value).DefaultIfEmpty(DateTime.MinValue).Max(), DateTime.MaxValue);
+        return (DateTime.MinValue, rest.FirstOrDefault(t => t.Grade == "P")?.UnlockedTime ?? DateTime.MaxValue);
+    }
+
+    private const int MaxGap = 525600;   // a year, in minutes
+    private const string TooEarly = "Use a date in 2000 or later";
+    private static readonly DateTime Year2000 = DateTimeOffset.FromUnixTimeSeconds(946684800).LocalDateTime;
+    private static string Shown(DateTime t) => t.ToString("MM/dd/yyyy, hh:mm:ss tt", CultureInfo.InvariantCulture);
+    private static string NeedsAfter(DateTime t) => "The platinum must be the latest. Another trophy is dated " + Shown(t);
+    private static DateTime Seconds(DateTime t) => t.AddTicks(-(t.Ticks % TimeSpan.TicksPerSecond));
+
+    // Several trophies get one gap between each, platinum last: forward from the chosen time,
+    // or back from it when that would pass the console's clock or an existing platinum.
     private async Task SetDatesAsync(PS5TrophySet set, List<PS5Trophy> picked)
     {
         var todo = picked.Where(t => t.StateKnown && t.IsUnlocked).ToList();
         if (todo.Count == 0) { Log("Nothing selected is unlocked"); return; }
         var what = todo.Count == 1 ? $"\"{todo[0].ShownName}\"" : $"{todo.Count} trophies";
         var start = todo[0].UnlockedTime ?? DateTime.Now;
-        var chosen = await AskDateAsync($"Set the unlock date of {what} in {set.GameName}. A running game is closed.", start, todo.Count, await ConsoleClockAsync());
+        var order = todo.OrderBy(t => t.Grade == "P" ? 1 : 0).ToList();
+        var note = order.Count > 1 ? " If they would run past the current time, they count back from this time instead." : "";
+        var chosen = await AskDateAsync($"Set the unlock date of {what} in {set.GameName}. A running game is closed.{note}", start, todo.Count, await ConsoleClockAsync(), PlatinumLimits(set, todo));
         if (chosen is not { } answer) return;
-        var (when, gap) = answer;
+        var (first, gap, back) = answer;
         if (!await CloseGamesAsync()) return;
         await KeepOriginalAsync(set);
         var command = _ps4.Contains(set) ? "probe:trpdate" : "probe:trpdate5";
-        long us = when.ToUniversalTime().Ticks / 10;
-        var (ok, message) = await _ps5.TrophyUnlockAsync($"{command}:{us}:{gap * 60_000_000L}:{set.NpCommunicationId}:{set.UserId}:{string.Join(",", todo.Select(t => t.Id))}");
+        long us = first.ToUniversalTime().Ticks / 10;
+        var (ok, message) = await _ps5.TrophyUnlockAsync($"{command}:{us}:0:{set.NpCommunicationId}:{set.UserId}:{string.Join(",", order.Select((t, i) => $"{t.Id}+{i * gap * 60}"))}");
         Log(ok ? message : $"Set date failed: {message}");
         if (!ok) return;
         // show the new dates without reading the list again (a PS4 read attaches to the system UI)
-        for (int i = 0; i < todo.Count; i++) todo[i].UnlockedTime = when.AddMinutes((double)i * gap);
-        RememberDates(set, todo);
+        for (int i = 0; i < order.Count; i++) order[i].UnlockedTime = first.AddMinutes((double)i * gap);
+        RememberDates(set, order);
         Reshow(set);
+        if (back) Log("Counted back from the chosen time");
     }
 
     // The console's clock: no unlock date may be later than it.
@@ -717,14 +737,14 @@ public partial class MainWindow
         row.Children.Add(ampm);
         panel.Children.Add(row);
         return () => DateTime.TryParseExact($"{date.Text?.Trim()} {time.Text?.Trim()} {ampm.SelectedItem}", new[] { "M/d/yyyy h:mm:ss tt", "M/d/yyyy h:mm tt" },
-            CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out var d) && d.Year is >= 2000 and <= 2090 ? d : null;
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out var d) ? d : null;
     }
 
-    private async Task<(DateTime, int)?> AskDateAsync(string message, DateTime start, int count, DateTime clock)
+    private async Task<(DateTime, int, bool)?> AskDateAsync(string message, DateTime start, int count, DateTime clock, (DateTime After, DateTime Before) plat)
     {
         bool several = count > 1;
         var gap = new TextBox { Text = "5" };
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Foreground = Avalonia.Media.Brush.Parse("#FF8A80") };
         var yes = new Button { Content = "Yes", IsDefault = true };
         var no = new Button { Content = "No", IsCancel = true };
         var panel = new StackPanel { Margin = new Avalonia.Thickness(20), Spacing = 10 };
@@ -742,16 +762,31 @@ public partial class MainWindow
             Title = "Set date", Width = 440, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false, Content = panel,
         };
-        (DateTime, int)? result = null;
+        (DateTime, int, bool)? result = null;
         yes.Click += (_, _) =>
         {
             if (read() is not { } moment)
                 error.Text = "Use MM/DD/YYYY and hh:mm:ss";
-            else if (!int.TryParse(gap.Text, out int minutes) || minutes < 0 || minutes > 1440)
-                error.Text = "Gap must be 0 to 1440 minutes";
-            else if (moment.AddMinutes((double)(count - 1) * (several ? minutes : 0)) > clock)
+            else if (!int.TryParse(gap.Text, out int minutes) || minutes < 0 || minutes > MaxGap)
+                error.Text = $"Gap must be 0 to {MaxGap} minutes";
+            else if (moment < Year2000)
+                error.Text = TooEarly;
+            else if (Seconds(moment) > clock)
                 error.Text = Ahead(clock);
-            else { result = (moment, minutes); dialog.Close(); }
+            else
+            {
+                var at = Seconds(moment);
+                var limit = plat.Before < clock ? plat.Before : clock;
+                if (at > limit) { error.Text = $"That is later than the platinum ({Shown(plat.Before)}). Include the platinum or pick an earlier time"; return; }
+                int step = several ? minutes : 0;
+                var span = TimeSpan.FromMinutes((double)(count - 1) * step);
+                bool back = at + span > limit;
+                var first = back ? at - span : at;
+                if (first < Year2000) { error.Text = "These would start before 2000. Use a smaller gap or a later time"; return; }
+                if (first + span < Seconds(plat.After)) { error.Text = NeedsAfter(plat.After); return; }
+                result = (first, step, back);
+                dialog.Close();
+            }
         };
         no.Click += (_, _) => dialog.Close();
         await dialog.ShowDialog(this);
@@ -770,10 +805,17 @@ public partial class MainWindow
         if (todo.Count == 0) { Log("Nothing selected is unlocked"); return; }
         var now = await ConsoleClockAsync();
         long clock = new DateTimeOffset(now).ToUnixTimeSeconds();
-        var chosen = await AskRangeAsync($"Give {(todo.Count == 1 ? "1 trophy" : $"{todo.Count} trophies")} in {set.GameName} random unlock dates. A running game is closed.", now.Date.AddDays(-7), now);
+        var plat = PlatinumLimits(set, todo);
+        var chosen = await AskRangeAsync($"Give {(todo.Count == 1 ? "1 trophy" : $"{todo.Count} trophies")} in {set.GameName} random unlock dates. A running game is closed.", now.Date.AddDays(-7), now, plat);
         if (chosen is not { } range) return;
         long lo = new DateTimeOffset(range.From).ToUnixTimeSeconds(), hi = Math.Min(new DateTimeOffset(range.To).ToUnixTimeSeconds(), clock);
+        if (plat.Before != DateTime.MaxValue) hi = Math.Min(hi, new DateTimeOffset(plat.Before).ToUnixTimeSeconds());
         var offsets = todo.Select(_ => Random.Shared.NextInt64(hi - lo)).OrderBy(x => x).ToList();
+        if (plat.After != DateTime.MinValue)
+        {
+            long floor = new DateTimeOffset(plat.After).ToUnixTimeSeconds() - lo;
+            if (offsets[^1] < floor) offsets[^1] = Random.Shared.NextInt64(floor, hi - lo + 1);
+        }
         // shuffled, with the platinum last
         var order = todo.OrderBy(t => t.Grade == "P" ? 2.0 : Random.Shared.NextDouble()).ToList();
         if (!await CloseGamesAsync()) return;
@@ -788,9 +830,9 @@ public partial class MainWindow
         Reshow(set);
     }
 
-    private async Task<(DateTime From, DateTime To)?> AskRangeAsync(string message, DateTime from, DateTime to)
+    private async Task<(DateTime From, DateTime To)?> AskRangeAsync(string message, DateTime from, DateTime to, (DateTime After, DateTime Before) plat)
     {
-        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Foreground = Avalonia.Media.Brush.Parse("#FF8A80") };
         var yes = new Button { Content = "Yes", IsDefault = true };
         var no = new Button { Content = "No", IsCancel = true };
         var panel = new StackPanel { Margin = new Avalonia.Thickness(20), Spacing = 10 };
@@ -810,8 +852,11 @@ public partial class MainWindow
         yes.Click += (_, _) =>
         {
             if (readFrom() is not { } a || readTo() is not { } b) error.Text = "Use MM/DD/YYYY and hh:mm:ss";
+            else if (a < Year2000 || b < Year2000) error.Text = TooEarly;
             else if (a > to || b > to) error.Text = Ahead(to);
             else if (b <= a) error.Text = "From must be before To";
+            else if (plat.Before <= a) error.Text = $"The platinum is dated {Shown(plat.Before)}. Include it or start the range earlier";
+            else if (plat.After > b) error.Text = NeedsAfter(plat.After);
             else { result = (a, b); dialog.Close(); }
         };
         no.Click += (_, _) => dialog.Close();
